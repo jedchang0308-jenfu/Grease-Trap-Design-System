@@ -20,6 +20,7 @@ describe.skipIf(!databaseUrl)(
   "PostgreSQL case commands (disposable database only)",
   () => {
     const pool = new Pool({ connectionString: databaseUrl, max: 12 });
+    const runtimeRole = `grease_case_test_${crypto.randomUUID().replaceAll("-", "")}`;
 
     beforeAll(async () => {
       // The caller must provision an empty dedicated database. Never reset an existing schema.
@@ -30,7 +31,6 @@ describe.skipIf(!databaseUrl)(
         throw new Error(
           "CASE_TEST_DATABASE_URL must name an empty disposable database",
         );
-      await pool.query("CREATE SCHEMA grease_trap_core; CREATE SCHEMA grease_trap_contract");
       await pool.query("CREATE SCHEMA grease_trap_core");
       await pool.query(
         await readFile(
@@ -38,8 +38,15 @@ describe.skipIf(!databaseUrl)(
           "utf8",
         ),
       );
+      await pool.query(`CREATE ROLE ${runtimeRole} NOLOGIN;
+        GRANT USAGE ON SCHEMA grease_trap_core TO ${runtimeRole};
+        GRANT SELECT,INSERT,UPDATE,DELETE ON grease_trap_core.cases TO ${runtimeRole};
+        GRANT SELECT,INSERT ON grease_trap_core.case_revisions TO ${runtimeRole};
+        GRANT SELECT,INSERT,UPDATE ON grease_trap_core.case_number_counters TO ${runtimeRole}`);
     });
     afterAll(async () => {
+      const ownedRole = await pool.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [runtimeRole]);
+      if (ownedRole.rowCount) await pool.query(`DROP OWNED BY ${runtimeRole}; DROP ROLE ${runtimeRole}`);
       await pool.end();
     });
 
@@ -52,6 +59,7 @@ describe.skipIf(!databaseUrl)(
       const connection = client ?? (await pool.connect());
       if (!client) await connection.query("BEGIN");
       try {
+        await connection.query(`SET LOCAL ROLE ${runtimeRole}`);
         const result = await routeCaseRequest({
           client: connection,
           actor,
