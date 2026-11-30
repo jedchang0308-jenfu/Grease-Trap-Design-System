@@ -35,6 +35,7 @@ export async function connectDatabase(purpose: "runtime" | "migrator") {
     ...options,
     user: `grease-trap-${lifecycle}-${purpose}@${project}.iam`,
     database: "jenfu_" + lifecycle,
+    options: "-c role=jenfu_grease_trap_" + purpose,
     max: purpose === "runtime" ? 2 : 1,
     connectionTimeoutMillis: 8000,
     statement_timeout: 20000,
