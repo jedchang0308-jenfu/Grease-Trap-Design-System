@@ -1,10 +1,22 @@
 import { AppProblem } from "@/application/problem";
-import { caseStore } from "@/infrastructure/data";
+import { resolveCaseContext, type CaseContext } from "./service-context";
+import { platformRequest } from "@/infrastructure/data/platform-api";
 
 export async function createRevision(
   caseGroupId: string,
   expectedVersion: number,
+  context?: CaseContext,
 ) {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<{
+      caseId: string;
+      revisionNo: number;
+      caseVersion: number;
+    }>(`/api/cases/${caseGroupId}/revisions`, {
+      method: "POST",
+      body: { expectedVersion },
+    });
+  const { store: caseStore } = await resolveCaseContext(context);
   return caseStore.archiveCurrentAndMutate(
     caseGroupId,
     expectedVersion,

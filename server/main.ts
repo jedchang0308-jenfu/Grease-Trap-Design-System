@@ -1,0 +1,45 @@
+import { connectDatabase } from "./db";
+import { applyMigrations } from "./migrate";
+import { createApp } from "./app";
+function required(key: string) {
+  const value = process.env[key];
+  if (!value) throw new Error("Missing " + key);
+  return value;
+}
+function origin(key: string) {
+  const raw = required(key);
+  const parsed = new URL(raw);
+  if (
+    raw !== parsed.origin ||
+    (parsed.protocol !== "https:" &&
+      !(
+        parsed.protocol === "http:" &&
+        ["localhost", "127.0.0.1"].includes(parsed.hostname)
+      ))
+  )
+    throw new Error("Invalid " + key);
+  return raw;
+}
+async function serve() {
+  const cookieKey = required("GREASE_TRAP_COOKIE_KEY");
+  if (Buffer.byteLength(cookieKey) < 32)
+    throw new Error("Invalid cookie signing key");
+  const connection = await connectDatabase("runtime");
+  const config = {
+    appOrigin: origin("APP_ORIGIN"),
+    platformOrigin: origin("PLATFORM_ORIGIN"),
+    identityIssuer: required("IDENTITY_ISSUER"),
+    cookieKey,
+  };
+  const app = createApp(connection.pool, config, "dist-platform");
+  app.listen(Number(process.env.PORT ?? 8080), process.env.HOST ?? "0.0.0.0");
+  process.on("SIGTERM", () =>
+    app.close(() => {
+      void connection.close();
+    }),
+  );
+}
+if (process.argv.length === 2) await serve();
+else if (process.argv.length === 3 && process.argv[2] === "migrate")
+  await applyMigrations();
+else throw new Error("Unknown operation");

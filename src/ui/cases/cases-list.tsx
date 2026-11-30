@@ -10,6 +10,7 @@ interface CaseSummary {
   caseId: string;
   caseNo: string;
   revisionNo: number;
+  version: number;
   customer: string;
   location: string;
   title: string;
@@ -54,6 +55,7 @@ export function CasesList() {
           caseId: record.case_group_id,
           caseNo: record.case_no,
           revisionNo: record.revision_no,
+          version: record.version,
           customer: record.customer,
           location: record.location,
           title: record.title,
@@ -90,7 +92,7 @@ export function CasesList() {
     setDeletingCaseId(item.caseId);
     setProblem(null);
     try {
-      await deleteCaseGroup(item.caseId);
+      await deleteCaseGroup(item.caseId, item.version);
       await load();
     } catch (error) {
       setProblem(toProblem(error, "案件刪除未完成，請重試。"));

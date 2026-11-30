@@ -35,6 +35,8 @@ export default defineConfig([
   },
   globalIgnores([
     "dist/**",
+    "dist-platform/**",
+    "dist-server/**",
     ".next/**",
     ".next-dev/**",
     "node_modules/**",

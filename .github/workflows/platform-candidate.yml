@@ -1,0 +1,38 @@
+name: Platform application candidate
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      CASE_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/grease_cases_test
+      SESSION_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/grease_session_test_ci
+      PLATFORM_BROWSER_TEST: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint && npm run typecheck && npm run format:check
+      - run: npm test
+      - run: npm run build:platform
+      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - name: Check cases, sessions and browser workflow on disposable PostgreSQL
+        run: |
+          createdb grease_cases_test
+          createdb grease_session_test_ci
+          psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE ROLE jenfu_grease_trap_runtime; CREATE ROLE jenfu_orgmaster_migrator; CREATE ROLE jenfu_platform_migrator;"
+          npx --no-install vitest run tests/integration/platform-cases.pg.test.ts tests/integration/platform-session.pg.test.ts

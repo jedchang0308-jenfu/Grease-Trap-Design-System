@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-platform/
+dist-server/
 next-env.d.ts
 .next/
 .next-dev/

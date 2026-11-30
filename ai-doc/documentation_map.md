@@ -2,9 +2,9 @@
 
 文件狀態：`Static Spark Production Deployed；DEV-037 原選值依據及本輪報告 A／B 對照表與美化預覽工具列已部署；正式資產與路由 smoke 通過，指定案件 ID 在正式站不存在，資料載入後 UI QC 待有效案件（CSS 隔離版面檢視：桌機卡片 75px，對照原標記區減少約 71%，1024／390px 無水平溢出）；DEV-036 用餐區面積雙欄與選擇性同步已實作／本次 UI QC 待補；DEV-035 查表說明整合覆蓋視窗已實作／本次 UI QC 待補；DEV-034 A／B 用水量表入口整合已實作／本次 UI QC 待補；DEV-033 雙算法比較介面本機 UI 驗證通過；DEV-031 本機埠衝突復原已驗證`
 
-權威版本：`4.30`
+權威版本：`4.31`
 
-最後更新：`2026-10-07`
+最後更新：`2026-11-30`
 
 ## 冷啟動順序
 
@@ -24,6 +24,8 @@
 | --------------------------------------------------------------------- | ---------------- | -------------------------- |
 | [project_overview.md](project_overview.md)                            | End-State 權威   | 架構、scope、風險          |
 | [dev_task.md](dev_task.md)                                            | 唯一 DEV 入口    | 狀態、acceptance、re-entry |
+| [SPEC-004](specs/SPEC-004-jenfu-platform-onboarding.md)                | 接入契約         | Jenfu Platform 入口、授權、新舊版並行驗收 |
+| [ADR-013](decisions/ADR-013-parallel-platform-application.md)         | 已定案           | 雙系統與資料責任           |
 | [ADR-012](decisions/ADR-012-immutable-case-revision-subcollection.md) | Active           | 歷史版本資料與交易架構     |
 | [SPEC-003](specs/SPEC-003-case-version-history.md)                    | Feature Contract | 歷史版本產品與技術邊界     |
 | [SPEC-001](specs/SPEC-001-functional-engineering.md)                  | 功能工程權威     | 公式、資料、交易、報告     |
