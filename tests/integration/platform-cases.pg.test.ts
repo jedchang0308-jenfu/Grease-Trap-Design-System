@@ -45,8 +45,14 @@ describe.skipIf(!databaseUrl)(
         GRANT SELECT,INSERT,UPDATE ON grease_trap_core.case_number_counters TO ${runtimeRole}`);
     });
     afterAll(async () => {
-      const ownedRole = await pool.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [runtimeRole]);
-      if (ownedRole.rowCount) await pool.query(`DROP OWNED BY ${runtimeRole}; DROP ROLE ${runtimeRole}`);
+      const ownedRole = await pool.query(
+        "SELECT 1 FROM pg_roles WHERE rolname=$1",
+        [runtimeRole],
+      );
+      if (ownedRole.rowCount)
+        await pool.query(
+          `DROP OWNED BY ${runtimeRole}; DROP ROLE ${runtimeRole}`,
+        );
       await pool.end();
     });
 

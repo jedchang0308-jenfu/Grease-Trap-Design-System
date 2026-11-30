@@ -8,10 +8,12 @@
 
 ## 總任務清單
 
-- ◇ DEV-038 [交付點] [獨立新版開發中／正式並行待驗] 油脂截留器計算系統接入 Jenfu Platform
+- ◐ DEV-038 [交付點] [跨系統隔離聯測通過／新版已私人部署／正式入口待啟用] 油脂截留器計算系統接入 Jenfu Platform
   - 目標：同仁從 Portal 進入本系統，依授權處理案件與報告。
   - 規格：[SPEC-004 接入流程、責任與驗收](specs/SPEC-004-jenfu-platform-onboarding.md)。
-  - 下一步：完成「其他」入口、OrgMaster 單一資格與獨立後端的跨系統驗收，依各 owner 流程發布並驗證新舊版並行。
+  - 隔離驗證：Portal「其他」入口、SSO 交接、建案與重載、OrgMaster 撤權及全域登出聯測共 5 項通過。舊 Firebase 版在模擬器的桌機、平板與手機流程均通過。另以合成案件完成 PostgreSQL 備份還原，核對主檔、歷史快照、遷移雜湊與權限後重跑遷移成功。
+  - 正式進度：Platform [PR #257](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/257) 已合併。應用映像由 `e3ea4fd` 建置，部署至私人服務 `grease-trap-prod-00001-7p6`。部署身分取得新版案件頁 HTML，匿名請求被拒絕。舊 Firebase 站的案件頁仍可開啟。
+  - 下一步：依序套用 Platform 資料庫角色與 schema、本應用 001／002、Platform 027 及 OrgMaster 076，再啟用 Portal 入口，驗證具資格帳號的正式使用結果。
   - 計入交付：是；以正式入口及新舊版並行驗收結果認列。
 
 - ◐ DEV-037 [開發點] [報告對照表與緊湊預覽工具列已部署／正式資產 smoke 通過／資料載入 UI QC 待有效案件] [P2] [本輪可執行] 雙算法選值依據統一呈現
