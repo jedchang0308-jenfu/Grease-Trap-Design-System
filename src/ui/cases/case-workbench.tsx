@@ -531,7 +531,7 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
       setDeleting(true);
       setProblem(null);
       try {
-        await deleteCaseGroup(caseId);
+        await deleteCaseGroup(caseId, item?.version);
         navigate("/cases", { replace: true });
       } catch (error) {
         setProblem(toProblem(error, "案件刪除未完成，請重試。"));

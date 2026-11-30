@@ -1,5 +1,6 @@
 import { AppProblem } from "@/application/problem";
-import { caseStore } from "@/infrastructure/data";
+import { resolveCaseContext, type CaseContext } from "./service-context";
+import { platformRequest } from "@/infrastructure/data/platform-api";
 import type { CaseRecord } from "@/infrastructure/data/case-store";
 
 export interface CaseHistoryList {
@@ -32,7 +33,13 @@ export function calculateMissingRevisionNos(
 
 export async function listCaseHistory(
   caseGroupId: string,
+  context?: CaseContext,
 ): Promise<CaseHistoryList> {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<CaseHistoryList>(
+      `/api/cases/${caseGroupId}/history`,
+    );
+  const { store: caseStore } = await resolveCaseContext(context);
   const current = await caseStore.get(caseGroupId);
   if (current.lifecycle_status === "DELETING") {
     return {
@@ -54,7 +61,13 @@ export async function listCaseHistory(
 export async function getHistoricalCase(
   caseGroupId: string,
   revisionNo: number,
+  context?: CaseContext,
 ) {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<{ current: CaseRecord; revision: CaseRecord }>(
+      `/api/cases/${caseGroupId}/revisions/${revisionNo}`,
+    );
+  const { store: caseStore } = await resolveCaseContext(context);
   const current = await caseStore.get(caseGroupId);
   if (current.lifecycle_status === "DELETING") throw deletingProblem();
   const revision = await caseStore.getRevision(caseGroupId, revisionNo);

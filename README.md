@@ -1,6 +1,8 @@
 # 油脂截留器雙軌計算系統
 
-本專案是 Vite + React 的純靜態 SPA，部署目標為 Firebase Spark 免費方案的傳統 Firebase Hosting。瀏覽器使用 Firebase Anonymous Auth 自動登入，並直接透過 Firebase Web SDK 存取 Cloud Firestore。
+本專案提供 Firebase 版與 Jenfu Platform 版。Firebase 版沿用 Vite + React 靜態 SPA、Spark Hosting、匿名登入與 Cloud Firestore。以下匿名使用及 Firebase 部署說明適用於原有入口。
+
+Platform 版從 Portal「其他」進入，使用應用自己的工作階段、Cloud Run 後端及 PostgreSQL。兩版各自保存案件。執行 `npm run build:platform` 建置新版前後端，`npm run start:platform` 啟動同源服務。正式容器預設啟動服務；同一映像的 `migrate` 命令只供專屬 migration job 使用。[接入契約](ai-doc/specs/SPEC-004-jenfu-platform-onboarding.md)
 
 > 安全提醒：匿名登入不是公司身分驗證。任何取得網址的人都可能讀取、建立、修改或刪除共享案件。請勿輸入不適合公開連結環境的個資、機密或敏感資料。
 

@@ -1,9 +1,10 @@
-import { AppProblem } from "@/application/problem";
 import {
-  currentActor,
-  getLatestCase,
-  mutateCase,
-} from "@/application/cases/repository";
+  resolveCaseContext,
+  type CaseContext,
+} from "@/application/cases/service-context";
+import { platformRequest } from "@/infrastructure/data/platform-api";
+import { AppProblem } from "@/application/problem";
+import { getLatestCase, mutateCase } from "@/application/cases/repository";
 import { renderReportHtml } from "@/domain/report/html";
 import { calculationTrackOrder } from "@/domain/rules/source-display";
 import {
@@ -26,8 +27,15 @@ const reportableCalculationStatuses = new Set([
   "COMPLETE_WITH_REMINDER",
 ]);
 
-export async function previewReport(caseGroupId: string) {
-  const item = await getLatestCase(caseGroupId);
+export async function previewReport(
+  caseGroupId: string,
+  context?: CaseContext,
+) {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<ReportPreview>(
+      `/api/cases/${caseGroupId}/reports/preview`,
+    );
+  const item = await getLatestCase(caseGroupId, context);
   if (
     !previewableLifecycleStatuses.has(item.lifecycle_status) ||
     !reportableCalculationStatuses.has(item.calculation_status ?? "")
@@ -52,64 +60,74 @@ export async function previewReport(caseGroupId: string) {
 export async function exportReportDraft(
   caseGroupId: string,
   expectedVersion: number,
+  context?: CaseContext,
 ) {
-  const actor = currentActor();
-  return mutateCase(caseGroupId, (item) => {
-    if (item.lifecycle_status === "ISSUED") {
-      throw new AppProblem({
-        code: "LEGACY_ISSUED_READ_ONLY",
-        title: "舊系統歷史資料僅供查閱",
-        userMessage: "靜態版不會重新建立或覆寫舊系統歷史紀錄。",
-        retryable: false,
-      });
-    }
-    if (item.version !== expectedVersion) {
-      throw new AppProblem({
-        code: "STALE_CASE_VERSION",
-        title: "共享案件已有新版本",
-        userMessage: "案件已被更新，請重新載入報告草稿後再匯出。",
-        retryable: true,
-      });
-    }
-    if (
-      !previewableLifecycleStatuses.has(item.lifecycle_status) ||
-      !reportableCalculationStatuses.has(item.calculation_status ?? "")
-    ) {
-      throw new AppProblem({
-        code: "REPORT_REQUIRES_CALCULATION",
-        title: "目前不能匯出報告草稿",
-        userMessage: "請先完成至少一軌有效計算。",
-        retryable: false,
-      });
-    }
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<ReportExport>(
+      `/api/cases/${caseGroupId}/reports/export`,
+      { method: "POST", body: { expectedVersion } },
+    );
+  const { actor } = await resolveCaseContext(context);
+  return mutateCase(
+    caseGroupId,
+    (item) => {
+      if (item.lifecycle_status === "ISSUED") {
+        throw new AppProblem({
+          code: "LEGACY_ISSUED_READ_ONLY",
+          title: "舊系統歷史資料僅供查閱",
+          userMessage: "靜態版不會重新建立或覆寫舊系統歷史紀錄。",
+          retryable: false,
+        });
+      }
+      if (item.version !== expectedVersion) {
+        throw new AppProblem({
+          code: "STALE_CASE_VERSION",
+          title: "共享案件已有新版本",
+          userMessage: "案件已被更新，請重新載入報告草稿後再匯出。",
+          retryable: true,
+        });
+      }
+      if (
+        !previewableLifecycleStatuses.has(item.lifecycle_status) ||
+        !reportableCalculationStatuses.has(item.calculation_status ?? "")
+      ) {
+        throw new AppProblem({
+          code: "REPORT_REQUIRES_CALCULATION",
+          title: "目前不能匯出報告草稿",
+          userMessage: "請先完成至少一軌有效計算。",
+          retryable: false,
+        });
+      }
 
-    const exportedAt = new Date().toISOString();
-    const id = item.report_draft?.id ?? crypto.randomUUID();
-    const reportNumber = REPORT_NUMBER_PLACEHOLDER;
-    const snapshot = buildSnapshot(item, actor.displayName);
-    const reportDraft = {
-      id,
-      reportNumber,
-      snapshotHash: sha256(snapshot),
-      status: "DRAFT_EXPORTED" as const,
-      snapshot,
-      createdBy: actor.id,
-      exportedAt,
-    };
-    return {
-      next: {
-        ...item,
-        lifecycle_status: "REPORT_DRAFT",
-        report_draft: reportDraft,
-        version: item.version + 1,
-        updated_at: exportedAt,
-      },
-      result: reportPreviewFromSnapshot(snapshot, {
-        ...reportDraft,
-        caseVersion: item.version + 1,
-      }),
-    };
-  });
+      const exportedAt = new Date().toISOString();
+      const id = item.report_draft?.id ?? crypto.randomUUID();
+      const reportNumber = REPORT_NUMBER_PLACEHOLDER;
+      const snapshot = buildSnapshot(item, actor.displayName);
+      const reportDraft = {
+        id,
+        reportNumber,
+        snapshotHash: sha256(snapshot),
+        status: "DRAFT_EXPORTED" as const,
+        snapshot,
+        createdBy: actor.id,
+        exportedAt,
+      };
+      return {
+        next: {
+          ...item,
+          lifecycle_status: "REPORT_DRAFT",
+          report_draft: reportDraft,
+          version: item.version + 1,
+          updated_at: exportedAt,
+        },
+        result: reportPreviewFromSnapshot(snapshot, {
+          ...reportDraft,
+          caseVersion: item.version + 1,
+        }),
+      };
+    },
+    context,
+  );
 }
 
 export function reportPreviewFromSnapshot<T extends Record<string, unknown>>(
@@ -224,3 +242,23 @@ function buildSnapshot(
     },
   };
 }
+
+export type ReportPreview = ReturnType<
+  typeof reportPreviewFromSnapshot<{
+    version: number;
+    exported: boolean;
+    legacyIssued: boolean;
+  }>
+>;
+export type ReportExport = ReturnType<
+  typeof reportPreviewFromSnapshot<{
+    id: string;
+    reportNumber: string;
+    snapshotHash: string;
+    status: "DRAFT_EXPORTED";
+    snapshot: ReportSnapshotData;
+    createdBy: string;
+    exportedAt: string;
+    caseVersion: number;
+  }>
+>;

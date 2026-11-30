@@ -1,32 +1,11 @@
 import { AppProblem } from "@/application/problem";
-import { firebaseAuth } from "@/infrastructure/firebase/client";
-import { caseStore } from "@/infrastructure/data";
+import { resolveCaseContext, type CaseContext } from "./service-context";
+import { platformRequest } from "@/infrastructure/data/platform-api";
 import {
   type CaseMutator,
   type CaseRecord,
 } from "@/infrastructure/data/case-store";
 import { REPORT_NUMBER_PLACEHOLDER } from "@/domain/report/types";
-
-export interface BrowserActor {
-  id: string;
-  displayName: string;
-}
-
-export function currentActor(): BrowserActor {
-  const user = firebaseAuth.currentUser;
-  if (!user) {
-    throw new AppProblem({
-      code: "AUTH_REQUIRED",
-      title: "匿名連線尚未完成",
-      userMessage: "請等待匿名連線完成後再操作。",
-      retryable: true,
-    });
-  }
-  return {
-    id: user.uid,
-    displayName: `訪客 ${user.uid.slice(0, 8)}`,
-  };
-}
 
 function caseNumberDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -64,6 +43,7 @@ function firstAvailableSequence(usedSequences: Set<number>) {
 }
 
 async function migrateExistingCaseNumbers() {
+  const { store: caseStore } = await resolveCaseContext();
   const records = await caseStore.list();
   const recordsByDate = new Map<string, CaseRecord[]>();
 
@@ -147,6 +127,7 @@ function ensureCaseNumberMigration() {
 }
 
 async function makeCaseNumber() {
+  const { store: caseStore } = await resolveCaseContext();
   const date = caseNumberDate();
   const prefix = `GTC-${date}-`;
   const usedSequences = new Set(
@@ -169,22 +150,30 @@ async function makeCaseNumber() {
   return `${prefix}${String(sequence).padStart(2, "0")}`;
 }
 
-export async function createCase(input: {
-  customer: string;
-  location: string;
-  title: string;
-  purpose: string;
-  taskCode: string;
-  mode: string;
-}) {
-  const actor = currentActor();
-  await ensureCaseNumberMigration();
+export async function createCase(
+  input: {
+    customer: string;
+    location: string;
+    title: string;
+    purpose: string;
+    taskCode: string;
+    mode: string;
+  },
+  context?: CaseContext,
+) {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<CaseRecord>("/api/cases", {
+      method: "POST",
+      body: input,
+    });
+  const { actor, store: caseStore } = await resolveCaseContext(context);
+  if (!context) await ensureCaseNumberMigration();
   const now = new Date().toISOString();
   const caseGroupId = crypto.randomUUID();
   const record: CaseRecord = {
     id: crypto.randomUUID(),
     case_group_id: caseGroupId,
-    case_no: await makeCaseNumber(),
+    case_no: context ? "SERVER_ASSIGNED" : await makeCaseNumber(),
     revision_no: 1,
     customer: input.customer,
     location: input.location,
@@ -211,12 +200,20 @@ export async function createCase(input: {
   return caseStore.create(record);
 }
 
-export async function listCases(filters: {
-  search: string;
-  mode: string;
-  status: string;
-}) {
-  await ensureCaseNumberMigration();
+export async function listCases(
+  filters: {
+    search: string;
+    mode: string;
+    status: string;
+  },
+  context?: CaseContext,
+) {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<CaseRecord[]>(
+      `/api/cases?${new URLSearchParams(filters)}`,
+    );
+  const { store: caseStore } = await resolveCaseContext(context);
+  if (!context) await ensureCaseNumberMigration();
   const search = filters.search.toLocaleLowerCase("zh-Hant");
   return (await caseStore.list()).filter((record) => {
     const matchesSearch =
@@ -233,18 +230,39 @@ export async function listCases(filters: {
   });
 }
 
-export async function getLatestCase(caseGroupId: string) {
-  await ensureCaseNumberMigration();
+export async function getLatestCase(
+  caseGroupId: string,
+  context?: CaseContext,
+) {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<CaseRecord>(`/api/cases/${caseGroupId}`);
+  const { store: caseStore } = await resolveCaseContext(context);
+  if (!context) await ensureCaseNumberMigration();
   return caseStore.get(caseGroupId);
 }
 
-export function mutateCase<T>(caseGroupId: string, mutator: CaseMutator<T>) {
+export async function mutateCase<T>(
+  caseGroupId: string,
+  mutator: CaseMutator<T>,
+  context?: CaseContext,
+) {
+  const { store: caseStore } = await resolveCaseContext(context);
   return caseStore.mutate(caseGroupId, mutator);
 }
 
-export async function deleteCaseGroup(caseGroupId: string) {
+export async function deleteCaseGroup(
+  caseGroupId: string,
+  expectedVersion?: number,
+  context?: CaseContext,
+) {
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<{ caseId: string }>(`/api/cases/${caseGroupId}`, {
+      method: "DELETE",
+      body: { expectedVersion },
+    });
+  const { store: caseStore } = await resolveCaseContext(context);
   const current = await caseStore.get(caseGroupId);
-  await caseStore.beginDelete(caseGroupId, current.version);
+  await caseStore.beginDelete(caseGroupId, expectedVersion ?? current.version);
   while ((await caseStore.purgeRevisions(caseGroupId)) > 0) {
     // Keep each batch small so an interrupted browser can safely resume.
   }

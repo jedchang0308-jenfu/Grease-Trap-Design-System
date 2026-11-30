@@ -1,3 +1,5 @@
+import type { CaseContext } from "@/application/cases/service-context";
+import { platformRequest } from "@/infrastructure/data/platform-api";
 import { AppProblem } from "@/application/problem";
 import { getHistoricalCase } from "@/application/cases/history-service";
 import { reportPreviewFromSnapshot } from "@/application/reports/report-service";
@@ -20,8 +22,17 @@ function missingSnapshotProblem() {
 export async function previewHistoricalReport(
   caseGroupId: string,
   revisionNo: number,
+  context?: CaseContext,
 ) {
-  const { revision } = await getHistoricalCase(caseGroupId, revisionNo);
+  if (!context && import.meta.env.VITE_APP_MODE === "platform")
+    return platformRequest<HistoricalReportPreview>(
+      `/api/cases/${caseGroupId}/revisions/${revisionNo}/report`,
+    );
+  const { revision } = await getHistoricalCase(
+    caseGroupId,
+    revisionNo,
+    context,
+  );
   const snapshot = revision.report_draft?.snapshot;
   if (!snapshot) throw missingSnapshotProblem();
   return reportPreviewFromSnapshot(
@@ -35,3 +46,12 @@ export async function previewHistoricalReport(
     { historical: true },
   );
 }
+
+export type HistoricalReportPreview = ReturnType<
+  typeof reportPreviewFromSnapshot<{
+    version: number;
+    exported: boolean;
+    legacyIssued: boolean;
+    sourceRevisionNo: number;
+  }>
+>;

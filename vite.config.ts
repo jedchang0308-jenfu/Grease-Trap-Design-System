@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { reportPdfPlugin } from "./scripts/report-pdf-vite-plugin";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), reportPdfPlugin()],
   resolve: {
     alias: {
@@ -11,8 +11,8 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: "dist",
+    outDir: mode === "platform" ? "dist-platform" : "dist",
     emptyOutDir: true,
     sourcemap: false,
   },
-});
+}));

@@ -1,0 +1,44 @@
+# SPEC-004｜油脂截留器計算系統接入 Jenfu Platform
+
+**DEV-038 · 獨立新版與舊版並行 · 2026-11-30**。使用者指定 Platform「其他」分類啟動獨立新版，使用 Platform 登入與新版後端。現行 Firebase Hosting、匿名登入、Firestore 和舊網址持續使用。兩端案件各自保存，切換日及既有案件移轉由使用者後續決定。
+
+## 使用者從哪裡進入
+
+同仁登入 Jenfu Portal，在系統目錄展開「其他」並點選「油脂截留器計算系統」，進入 `/cases`。已有有效 Portal 工作階段的人可完成身分交接，無須再輸入帳密。從書籤開啟案件或某版報告時，登入後返回原資源，應用後端先檢查該人對該案件與操作的權限。入口未設定或維護時，Portal 停止啟動本應用，其餘入口照常使用。
+
+工程人員接著沿現有流程建案、選擇算法與任務、計算、保存、開啟歷史版本及輸出報告。案件與報告仍共用 `GTC-YYMMDD-00` 編號，保留原有版次、快照與正式報告直接輸出的流程。
+
+## 已確認的資料與授權邊界
+
+| 使用者決策 | 系統行為 |
+| --- | --- |
+| 同時使用兩套前後端 | 舊網址照常開啟 Firebase 版。Platform 的「其他」只開啟獨立 Cloud Run 新版。兩個環境的前端各自建置，案件資料彼此獨立，舊 ID、書籤、歷史報告繼續由原系統提供。 |
+| 新版採單一應用資格 | 由 OrgMaster 經既有管理身分明示授予。有效者共享新版案件，均可查閱、編輯、出報告及永久刪除。沒有應用資格的員工與管理者均無業務權限。 |
+| 授權建置與發布 | 在既有 Platform 正式／非正式專案與費用帳戶內，建置此應用自己的 Cloud Run、服務身分、schema／角色與最小必要 IAM／Secret。OrgMaster 的資格與撤權開發及必要發布已納入。實際人員授權由業主管理流程處理。 |
+
+Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parallel-platform-application.md)；舊版技術契約見 [ADR-009](../decisions/ADR-009-static-firebase-spark-spa.md)。本次正式目標為兩套入口可同時操作。後續切換、資料匯入、雙寫或刪除舊資源各需另有決定。
+
+## 責任與開發順序
+
+| 切片 | 主責與交付 | 可接續的條件 |
+| --- | --- | --- |
+| 1. 對齊應用識別與准入 | Platform 主控在自身任務索引定位或建立本應用接入任務。資料庫 app key 為 `grease_trap`，Portal application ID 為 `grease-trap`；兩端確認唯一識別、各環境 origin、精確 callback、資格來源與操作對應。OrgMaster 負責中央資格與授權發布。 | 兩端可按同一組綁定製作隔離候選。Portal 入口可先開發，對正式使用者的啟用留待聯測。 |
+| 2. 建立應用工作階段 | Platform 提供既有單次身分交接；本系統後端依 DEV-013 驗證及兌換綁定 client、callback 與 PKCE 的一次性 code，取得穩定 Principal，核對有效資格，簽發本應用 host-only session。回跳限本應用合法路由。 | 既有工作階段與首次取得資格者都能走正常入口；交接遭取消、過期、重用或資格不足時可安全結束。 |
+| 3. 將案件讀寫交給後端 | 本系統保留計算核心與報告 renderer。前端經應用 API 查詢、儲存與刪除案件；後端判權及驗證業務約束，保留版本衝突檢查、舊版封存與新版建立的原子性。依 DEV-010 規劃自有 `grease_trap_core`／`grease_trap_contract`、migration ledger 與分離的 runtime／migrator 身分。 | 可與身分交接並行開發；兩者整合後，受保護案件的所有讀寫均受相同判權約束，包含直接網址與舊用戶端。 |
+| 4. 驗收與切換準備 | Platform 主控串起相關候選；各專案負責自己的程式、發布及回復。本系統驗證兩套獨立入口與各自資料的讀回。 | 下列並行案例通過後啟用新版；舊 Firebase 版照常服務。 |
+
+後端建立每個工作階段時只解析一次有效權限，綁定 Principal、授權版本與操作範圍。一般讀寫逐次檢查本地 session、案件範圍與狀態，上游授權查詢為零。中央要改權時，先使受影響舊 session 失效並阻擋舊版權限提交，取得消費端完成證據後才發布；確認應用已讀到新版本才恢復登入。發布結果不明時，僅暫停受影響帳號與應用。正式上線前，各 owner 依既有契約驗證容量、環境隔離、備份還原與回復。[Platform 接入規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/AGENTS.md) · [共用架構與環境基線](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/jenfu-system-architecture-rules.md) · [DEV-015 授權契約](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#platform-app-authorization-onboarding)
+
+## 驗收案例
+
+在隔離環境準備兩位有效使用者、一位無資格者，以及含歷史版與報告快照的合成案件。以現有路由、資料介面與端到端流程為基準，資料庫遷移及刪除使用一次性 PostgreSQL，舊版相容案例使用 Firebase Emulator。每項記錄候選版本、使用者資格、正常入口與實際讀回結果。[應用路由](../../src/app-router.tsx) · [案件儲存介面](../../src/infrastructure/data/case-store.ts) · [現有端到端流程](../../tests/e2e/full-workflow.spec.ts)
+
+| 案例 | 通過條件 |
+| --- | --- |
+| Portal 登入與直接開啟 | 有資格者從 Portal 到案件清單，另從書籤返回指定歷史版報告；每次新建 session 的有效權限解析計數為 1。缺資格、錯誤 callback 或過期／已用 code 均無法取得有效 session。 |
+| 直接存取與越權 | 匿名、已撤銷或超出核定範圍者從直連、應用 API、舊 Firebase 用戶端均無法取得公司案件、歷史或快照，也無法寫入。一般清單、讀取、保存及報告操作的上游授權查詢計數為 0。 |
+| 日常工作與歷史 | 有權者建立案件、執行雙軌計算、保存後重整，對照相同輸入的既有基準；升版後舊資料唯讀、歷史報告可重新輸出。兩人同時編輯時，過期版次提交遭拒，已保存內容可讀回。有刪除權者刪除隔離案件後，主檔與全部歷史均清除。 |
+| 改權與登出 | 正常改權入口依序觀察撤銷完成、發布、重新登入。並行登入與提交均不能使用已撤銷版本；發布失敗、結果未知或事件重送不會復活舊 session。另一位未受影響者可繼續工作。登出後重開原案件須重新取得有效 session。 |
+| 新舊並行與回復 | 由兩種入口分別建案並重開，確認兩者各自讀回、無跨庫傳送；以隔離資料執行寫入案例。正式舊站可唯讀核對既有版本。回復限新版入口、服務與流量，已保存的新版案件保全在本應用 schema。 |
+
+產品驗收須涵蓋上表。隔離測試、候選部署、正式啟用及具資格同仁的使用結果分開記錄於 [DEV-038 任務總表](../dev_task.md)。

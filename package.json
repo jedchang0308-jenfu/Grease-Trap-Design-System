@@ -15,6 +15,8 @@
     "dev:e2e": "node scripts/start-e2e-server.mjs",
     "prebuild": "npm run prepare:report-fonts",
     "build": "vite build",
+    "build:platform": "npm run prepare:report-fonts && vite build --mode platform && vite build --mode platform --config vite.server.config.ts",
+    "start:platform": "node dist-server/main.js",
     "preview": "vite preview --host 127.0.0.1 --port 1068 --strictPort",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"scripts/**/*.{ts,mjs}\" \"tests/**/*.{ts,tsx}\" \"*.{ts,mjs,json,html}\" .prettierrc.json",
@@ -29,9 +31,11 @@
     "test:all": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run test:integration && npm run build && npm run test:e2e"
   },
   "dependencies": {
+    "@google-cloud/cloud-sql-connector": "1.13.1",
     "@noble/hashes": "^2.2.0",
     "decimal.js": "10.6.0",
     "firebase": "12.16.0",
+    "pg": "8.23.0",
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "react-router-dom": "^7.18.1",
@@ -43,6 +47,7 @@
     "@fontsource-variable/noto-sans-tc": "^5.2.10",
     "@playwright/test": "1.61.1",
     "@types/node": "26.1.1",
+    "@types/pg": "^8.23.1",
     "@types/react": "19.2.17",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
