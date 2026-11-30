@@ -8,14 +8,17 @@
 
 ## 總任務清單
 
-- ◐ DEV-038 [交付點] [跨系統隔離聯測通過／新版已私人部署／正式入口待啟用] 油脂截留器計算系統接入 Jenfu Platform
+- ◐ DEV-038 [交付點] [三系統正式發布完成／具資格同仁操作待驗] 油脂截留器計算系統接入 Jenfu Platform
   - 目標：同仁從 Portal 進入本系統，依授權處理案件與報告。
   - 規格：[SPEC-004 接入流程、責任與驗收](specs/SPEC-004-jenfu-platform-onboarding.md)。
   - 隔離驗證：Portal「其他」入口、SSO 交接、建案與重載、OrgMaster 撤權及全域登出聯測共 5 項通過。舊 Firebase 版在模擬器的桌機、平板與手機流程均通過。另以合成案件完成 PostgreSQL 備份還原，核對主檔、歷史快照、遷移雜湊與權限後重跑遷移成功。
   - 正式進度：Platform [PR #257](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/257) 已合併。應用映像由 `e3ea4fd` 建置。私人服務首次部署時已核對案件頁 HTML、匿名拒絕、SSO 開始路由及報告靜態資源。現行 revision 為 `grease-trap-prod-00002-5v6`，沿用同一 digest，服務與 revision 均限制為一個執行個體、最多兩條資料庫連線。前一 revision 已退役。舊 Firebase 站的案件頁仍可開啟。
   - 發布授權與來源：業主已同意計算系統、OrgMaster 沿用公開倉庫送 PR，Portal 登入與 OrgMaster 資格管理分時短暫維護，以及建立、使用並刪除同規格的短期私網測試資料庫（非正式專案，最多三小時、US$2 作業預算）。計算系統 [PR #2](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/2) 已合併至既有預設分支，Linux／PG17／瀏覽器 CI 通過。OrgMaster [PR #293](https://github.com/jedchang0308-jenfu/OrgMaster/pull/293) 已合併，required CI 通過。Platform [PR #258](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/258) 為接續的入口啟用、維護與容量來源。
-  - 下一步：先完成六系統 38 條連線需求的兩輪容量演練。通過後依序套用 Platform 角色與 schema、本應用 001／002、Platform 027 及 OrgMaster 076，再分時切換兩個入口，驗證具資格帳號的正式使用結果。
+  - 下一步：依既有 OrgMaster 管理流程授予測試同仁本應用資格，從 Portal「其他」啟動新版，完成具資格帳號的正式建案、保存重載與報告操作驗收。隔離環境的跨系統案例已通過，實際人員資格尚未由本任務授予。
   - 計入交付：是；以正式入口及新舊版並行驗收結果認列。
+  - 2026-12-01 正式結果：六系統 38 條需求的兩輪 40 分鐘容量演練通過，每輪 25,468 次請求、零逾時／查詢錯誤。臨時私網 PostgreSQL 與映像讀取權限均已清除。Platform foundation 016、本應用 001／002、Platform 027 與 OrgMaster 076 已套用成功；本應用遷移雜湊及權限另以唯讀交易核對通過。新版已可載入登入頁，匿名案件與工作階段 API 回傳 401，舊 Firebase 入口仍可開啟。
+  - OrgMaster 發布：正常 workflow [46494989215](https://github.com/jedchang0308-jenfu/OrgMaster/actions/runs/46494989215) 成功，正式 revision `orgmaster-prod-50789d4af12d`，100% 流量且無候選標籤；ledger 73、applied 1、replayed 72，canonical 與未登入／撤權拒絕檢查通過。實際人員資格仍由既有管理流程授予。
+  - Portal 發布：R3 候選檢查因維護版本與原業務版本的基準比對錯誤而失敗，已依封存原設定恢復入口。修正後以實際回復證據獨立驗證 62 項通過，再經正常 R4 [workflow 46509233930](https://github.com/jedchang0308-jenfu/Jenfu-Platform/actions/runs/46509233930) 正式發布成功。revision `jenfu-platform-prod-0e1010f55b1c` 承接 100% 流量、無候選標籤，control 與 terminal 均為 FINALIZED／RELEASED，72 個舊資料庫版本已退役。「其他」入口設定為 active／launch／v5／authorization_ready。正式首頁與登入模式 200，匿名啟動 401。
 
 - ◐ DEV-037 [開發點] [報告對照表與緊湊預覽工具列已部署／正式資產 smoke 通過／資料載入 UI QC 待有效案件] [P2] [本輪可執行] 雙算法選值依據統一呈現
   - 摘要：算法 A、B 的選值依據同區對照；報告第 2 章沿用輸入設定頁的雙欄比較表，從已保存快照呈現欄位及採用值，預覽頁將標題、設定與操作整合為緊湊工具列。
