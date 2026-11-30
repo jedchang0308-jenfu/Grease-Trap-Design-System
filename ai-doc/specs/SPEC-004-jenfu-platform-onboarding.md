@@ -4,6 +4,8 @@
 
 ## 使用者從哪裡進入
 
+正式入口為 [Jenfu Portal](https://jenfu-platform-prod-9536592944.asia-east1.run.app)。新版由 [獨立 Cloud Run](https://grease-trap-prod-9536592944.asia-east1.run.app/cases) 提供，既有案件繼續從 [Firebase 原入口](https://jenfu-grease-trap-calculator.web.app/cases) 開啟。2026-12-01 已完成新版後端、中央 SSO、OrgMaster 資格管理與 Portal 入口部署。入口依同仁的有效應用資格顯示，實際授予人員由既有 OrgMaster 管理流程決定。
+
 同仁登入 Jenfu Portal，在系統目錄展開「其他」並點選「油脂截留器計算系統」，進入 `/cases`。已有有效 Portal 工作階段的人可完成身分交接，無須再輸入帳密。從書籤開啟案件或某版報告時，登入後返回原資源，應用後端先檢查該人對該案件與操作的權限。入口未設定或維護時，Portal 停止啟動本應用，其餘入口照常使用。
 
 工程人員接著沿現有流程建案、選擇算法與任務、計算、保存、開啟歷史版本及輸出報告。案件與報告仍共用 `GTC-YYMMDD-00` 編號，保留原有版次、快照與正式報告直接輸出的流程。
