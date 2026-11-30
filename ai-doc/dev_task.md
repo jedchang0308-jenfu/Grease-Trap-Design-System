@@ -12,8 +12,8 @@
   - 目標：同仁從 Portal 進入本系統，依授權處理案件與報告。
   - 規格：[SPEC-004 接入流程、責任與驗收](specs/SPEC-004-jenfu-platform-onboarding.md)。
   - 隔離驗證：Portal「其他」入口、SSO 交接、建案與重載、OrgMaster 撤權及全域登出聯測共 5 項通過。舊 Firebase 版在模擬器的桌機、平板與手機流程均通過。另以合成案件完成 PostgreSQL 備份還原，核對主檔、歷史快照、遷移雜湊與權限後重跑遷移成功。
-  - 正式進度：Platform [PR #257](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/257) 已合併。應用映像由 `e3ea4fd` 建置，部署至私人服務 `grease-trap-prod-00001-7p6`。部署身分取得新版案件頁 HTML，匿名請求被拒絕。舊 Firebase 站的案件頁仍可開啟。
-  - 下一步：依序套用 Platform 資料庫角色與 schema、本應用 001／002、Platform 027 及 OrgMaster 076，再啟用 Portal 入口，驗證具資格帳號的正式使用結果。
+  - 正式進度：Platform [PR #257](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/257) 已合併。應用映像由 `e3ea4fd` 建置。私人服務首次部署時已核對案件頁 HTML、匿名拒絕、SSO 開始路由及報告靜態資源。現行 revision 為 `grease-trap-prod-00002-5v6`，沿用同一 digest，服務與 revision 均限制為一個執行個體、最多兩條資料庫連線。前一 revision 已退役。舊 Firebase 站的案件頁仍可開啟。
+  - 下一步：先驗證包含 ProJED、FMS 與新版在內的實際容量，涵蓋 Platform 與 OrgMaster 發布時新舊版本同時運行的峰值。之後依序套用 Platform 角色與 schema、本應用 001／002、Platform 027 及 OrgMaster 076，再啟用入口並驗證具資格帳號的正式使用結果。
   - 計入交付：是；以正式入口及新舊版並行驗收結果認列。
 
 - ◐ DEV-037 [開發點] [報告對照表與緊湊預覽工具列已部署／正式資產 smoke 通過／資料載入 UI QC 待有效案件] [P2] [本輪可執行] 雙算法選值依據統一呈現
