@@ -29,6 +29,19 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 
 後端建立每個工作階段時只解析一次有效權限，綁定 Principal、授權版本與操作範圍。一般讀寫逐次檢查本地 session、案件範圍與狀態，上游授權查詢為零。中央要改權時，先使受影響舊 session 失效並阻擋舊版權限提交，取得消費端完成證據後才發布；確認應用已讀到新版本才恢復登入。發布結果不明時，僅暫停受影響帳號與應用。正式上線前，各 owner 依既有契約驗證容量、環境隔離、備份還原與回復。[Platform 接入規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/AGENTS.md) · [共用架構與環境基線](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/jenfu-system-architecture-rules.md) · [DEV-015 授權契約](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#platform-app-authorization-onboarding)
 
+## 開發交接
+
+| 修改內容 | 工程入口與行為 |
+| --- | --- |
+| 前端建置與登入 | 使用 `npm run build:platform` 產生同源頁面與後端。Platform 前端從 `GET /api/auth/session` 取得身分，收到 401 時提供登入入口。書籤保留案件或歷史報告路徑。[前端登入](../../src/ui/auth/platform-auth-provider.tsx) · [服務入口](../../server/main.ts) |
+| 交接及撤權 | Portal 啟動 `/api/auth/jenfu-sso/start`，應用透過固定的 `/api/auth/jenfu-sso/callback` 兌換一次性 code。建立 session 時核對 Principal 狀態與 OrgMaster 資格版本。中央撤權與案件操作共用同一 Principal 的交易鎖。[SSO](../../server/auth/sso.ts) · [工作階段](../../server/auth/session.ts) |
+| 案件、計算與報告 | `/api/cases` 提供建案、查詢。以群組 ID 定位案件後，`calculate`、`revisions` 與 `reports/export` 各自呼叫既有計算、升版與報告邏輯。保存時核對案件版本，讀取舊報告使用封存快照。DELETE 以目前版本刪除案件及其歷史。[HTTP 操作](../../server/cases/http.ts) · [資料存取](../../server/cases/postgres-case-store.ts) |
+| 連線及遷移 | 相同容器映像支援服務及 `migrate` 兩種執行方式。runtime 與 migrator 使用各自的 IAM 身分與資料庫角色。正式設定由部署環境注入；Cookie 簽章金鑰透過 Secret Manager 提供。[連線設定](../../server/db.ts) · [遷移與 checksum](../../server/migrate.ts) |
+
+**第一次發布順序。** Platform 先執行 foundation 016，建立角色與兩個 schema。本應用再用專屬 job 套用 001／002，建立案件、歷史、工作階段及撤權函式。Platform 027 接上 Principal 狀態與全域登出，接著由 OrgMaster 076 發布資格。確認實際 Cloud Run 網址及上述契約後，Platform 才啟用「其他」的入口。各步驟以該專案的發布紀錄及資料庫讀回核對。
+
+**回復與案件保全。** 首次啟用若遇到登入或資格故障，先由 Platform 停用入口，再限制新版服務的直接存取。有已驗證的前一版時，可回復該版流量。保留新版 schema、遷移紀錄與案件，修正後重開入口。使用者仍可從原 Firebase 網址處理舊案。還原演練在隔離資料庫核對案件主檔、歷史快照、遷移 checksum 與角色權限。
+
 ## 驗收案例
 
 在隔離環境準備兩位有效使用者、一位無資格者，以及含歷史版與報告快照的合成案件。以現有路由、資料介面與端到端流程為基準，資料庫遷移及刪除使用一次性 PostgreSQL，舊版相容案例使用 Firebase Emulator。每項記錄候選版本、使用者資格、正常入口與實際讀回結果。[應用路由](../../src/app-router.tsx) · [案件儲存介面](../../src/infrastructure/data/case-store.ts) · [現有端到端流程](../../tests/e2e/full-workflow.spec.ts)
