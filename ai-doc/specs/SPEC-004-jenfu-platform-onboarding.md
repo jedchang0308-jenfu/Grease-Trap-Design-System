@@ -15,7 +15,7 @@
 | 使用者決策 | 系統行為 |
 | --- | --- |
 | 同時使用兩套前後端 | 舊網址照常開啟 Firebase 版。Platform 的「其他」只開啟獨立 Cloud Run 新版。兩個環境的前端各自建置，案件資料彼此獨立，舊 ID、書籤、歷史報告繼續由原系統提供。 |
-| 新版採單一應用資格 | 由 OrgMaster 經既有管理身分明示授予。有效者共享新版案件，均可查閱、編輯、出報告及永久刪除。沒有應用資格的員工與管理者均無業務權限。 |
+| 新版採單一應用資格 | 由 OrgMaster 經既有管理身分明示授予。有效使用者與精確指派本 App 的 application_system_admin 均共享新版案件，具備全部查閱、編輯、出報告及永久刪除能力。本 App 管理員的完整能力適用正式與本機模式。一般無資格者、其他 App 管理員與僅有平台超管資格者均須取得本 App 的有效任用。 |
 | 授權建置與發布 | 在既有 Platform 正式／非正式專案與費用帳戶內，建置此應用自己的 Cloud Run、服務身分、schema／角色與最小必要 IAM／Secret。OrgMaster 的資格與撤權開發及必要發布已納入。實際人員授權由業主管理流程處理。 |
 
 Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parallel-platform-application.md)；舊版技術契約見 [ADR-009](../decisions/ADR-009-static-firebase-spark-spa.md)。本次正式目標為兩套入口可同時操作。後續切換、資料匯入、雙寫或刪除舊資源各需另有決定。
@@ -32,6 +32,10 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 後端建立每個工作階段時只解析一次有效權限，綁定 Principal、授權版本與操作範圍。一般讀寫逐次檢查本地 session、案件範圍與狀態，上游授權查詢為零。中央要改權時，先使受影響舊 session 失效並阻擋舊版權限提交，取得消費端完成證據後才發布；確認應用已讀到新版本才恢復登入。發布結果不明時，僅暫停受影響帳號與應用。正式上線前，各 owner 依既有契約驗證容量、環境隔離、備份還原與回復。[Platform 接入規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/AGENTS.md) · [共用架構與環境基線](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/jenfu-system-architecture-rules.md) · [DEV-015 授權契約](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#platform-app-authorization-onboarding)
 
 ## 開發交接
+
+2026-12-03 管理員全權更新採既有 `orgmaster_contract.read_grease_trap_grant_v1(principalId,employeeId)`。正式 App 後端核對 Principal、Employee、assignmentVersion 與有效期間後，將資格快照綁到原生 session，所有案件操作沿同一 server guard。OrgMaster 負責將精確本 App 的有效管理員任用（含權威 catalog／definition 綁定）納入此投影及原生撤權流程；本 App 只消費原有四欄回傳，無另一份角色 catalog／definition hash。有效的一般使用者與本 App 管理員均可操作本產品全部案件 API。主控需以實際 owner 候選證明精確 App、任用失效與版本切換。管理員操作仍受案件版次、計算前提、不可變歷史及交易檢查約束。
+
+單機使用同一 session 快照與 guard，身分及任用由 `grease_trap_core.local_people` 提供，`administrator_application_id='grease-trap'` 明示本 App 管理員，完整能力由後端推導。前向遷移 `db/local/002_app_administrator.sql` 由既有 ledger 追蹤，為既有管理員補上該任用並撤銷受影響舊 session。後續任用異動保留於本機資料庫。測試涵蓋兩模式每個案件端點的允許與拒絕、管理員撤權、人物切換及衝突；上游有效資格為 fixture 的測試證據與實際 OrgMaster 聯測分別記錄。
 
 | 修改內容 | 工程入口與行為 |
 | --- | --- |

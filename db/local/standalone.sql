@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS grease_trap_core.local_people (
   enabled boolean NOT NULL, case_access boolean NOT NULL
 );
 GRANT SELECT ON grease_trap_core.local_people TO jenfu_grease_trap_runtime;
-INSERT INTO grease_trap_core.local_people VALUES
+INSERT INTO grease_trap_core.local_people(id,display_name,enabled,case_access) VALUES
   ('grease-local:engineer','測試工程師',true,true),
   ('grease-local:admin','本系統管理員',true,false),
   ('grease-local:inactive','已停用測試工程師',false,false)

@@ -63,6 +63,9 @@ export async function createSession(
     "SELECT principal_id, employee_id, assignment_version, valid_until FROM orgmaster_contract.read_grease_trap_grant_v1($1, $2)",
     [principalId, employeeId],
   );
+  // The OrgMaster v1 projection admits both explicit users and exact-App
+  // application_system_admin appointments. Every admitted principal shares
+  // this product's read/write/delete capabilities.
   const grant = grants.rows[0];
   if (
     grants.rowCount !== 1 ||
@@ -109,7 +112,7 @@ export async function localLogin(
   await lockPrincipal(client, id);
   const person = (
     await client.query(
-      "SELECT display_name, enabled, case_access FROM grease_trap_core.local_people WHERE id=$1",
+      "SELECT display_name, enabled, case_access, administrator_application_id FROM grease_trap_core.local_people WHERE id=$1",
       [id],
     )
   ).rows[0];
@@ -117,7 +120,9 @@ export async function localLogin(
   return issueSession(client, previous, {
     principalId: id,
     displayName: person.display_name,
-    caseAccess: person.case_access,
+    caseAccess:
+      person.case_access ||
+      person.administrator_application_id === "grease-trap",
     version: 1,
     mode: "standalone",
     source: "standalone-test",
