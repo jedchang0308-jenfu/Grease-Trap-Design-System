@@ -9,6 +9,7 @@
 ## 總任務清單
 
 - ◐ DEV-038 [交付點] [三系統正式發布完成／具資格同仁操作待驗] 油脂截留器計算系統接入 Jenfu Platform
+  - **主控整合候選續點（2026-12-03）**：Platform owner 已補齊既有 auth-state reader，油脂 runtime 實際呼叫及 EXECUTE 查核通過，私有 manifest 已刷新。整合候選正常啟動，原生 start 依 grease-trap client、精確 callback、S256 PKCE 導向指定 Portal，匿名案件／session 及跨模式 token 均401，整合入口的單機登入路由404。私有 integrated-preflight.json 保留精確入口與結果。讀回時 Portal base URL／launch／authorization-ready 已設定，caller 檔案尚無本 client 摘要，有效油脂資格仍空，待中央統一登錄及發布後驗實際交接、跨模式讀回與撤權。兩個候選 runtime 暫留供主控接續，使用者原入口與其資料保留。
   - **主控隔離組合前提（2026-12-03）**：已在主控指定的 disposable PG 核對本 App schema、001～003 checksum ledger，並沿正常 local:prepare 套用 local/002。專用測試登入角色只繼承本 App runtime、具指定庫 CONNECT，無資料庫管理能力。OrgMaster contract 僅讀取。本 App 單機啟動及正常案件操作已通過；中央 auth-state reader 前提缺漏已交主控沿原027契約處理。
   - **兩模式私有交接**：本工作樹 output/local-data/dev021-combination（已忽略版控）內的 manifest.json 提供兩模式環境檔、入口、callback、caller摘要及前提查核結果。主控可依 environmentFile 注入環境後執行 npm run local:host，整合加 -- --integrated。已安裝資料服務1.0.1並記錄封裝hash，採 external 模式登記與釋放需求，PG啟停由其原owner管理。私有環境檔及測試收據供主控本機交接使用。
   - **實際候選單機驗證**：從正常 UI 建案、計算與預覽，以受保護命令保存報告及歷史版，再由本 App 管理員更新下一版、保存並重整案件與歷史報告。稽核可區分工程師、管理員及單機來源，別 App 管理員直接讀取403，瀏覽器外部請求0。完整收據 central-standalone.json 保存在上述本機私有交接目錄。主控候選單機 runtime 暫留供組合交接，使用者的原本機入口與獨立資料保留。
