@@ -23,6 +23,7 @@ let target;
 let lastRow;
 let oldLogin;
 let approvedWindow;
+let databaseCoverageBefore;
 const checks = [];
 const runId = Date.now() + "-" + process.pid;
 const reportFile = resolve(root, "observer-results-" + runId + ".json");
@@ -56,6 +57,30 @@ const head = execFileSync("git", ["rev-parse", "HEAD"], {
   windowsHide: true,
 }).trim();
 
+async function databaseCoverage() {
+  execFileSync(process.execPath, ["scripts/dev021-grease-coverage.mjs"], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 30000,
+    maxBuffer: 1024 * 1024,
+    env: { ...process.env, NODE_OPTIONS: "", GREASE_VERIFICATION_ROOT: root },
+  });
+  const report = JSON.parse(
+    await readFile(resolve(root, "source-coverage.json"), "utf8"),
+  );
+  assert.equal(
+    report.boundedOwnDatabaseHelpers,
+    true,
+    "Database helper coverage changed",
+  );
+  return {
+    sources: report.sources,
+    functions: report.functions,
+    triggers: report.triggers,
+    relations: report.relations,
+  };
+}
 function jarFor(jars, url) {
   const host = new URL(url).hostname;
   if (!jars.has(host)) jars.set(host, new Map());
@@ -351,6 +376,7 @@ const handlers = {
       message.targetPrincipalId,
       message.targetEmployeeId,
     );
+    databaseCoverageBefore = await databaseCoverage();
     assert.equal(
       grants.length,
       1,
@@ -385,6 +411,7 @@ const handlers = {
       targetPrincipalId: message.targetPrincipalId,
       coverage,
       authority: grants[0],
+      databaseCoverage: databaseCoverageBefore,
     };
   },
   async ready(message) {
@@ -737,7 +764,23 @@ const handlers = {
       sourceStart,
       "Affected executable source changed during verification",
     );
-    return { head, sourceHashes: end, checks: checks.length };
+    if (databaseCoverageBefore)
+      assert.deepEqual(
+        await databaseCoverage(),
+        databaseCoverageBefore,
+        "Database helper/source coverage drifted during the window",
+      );
+    assert(
+      checks.every((check) => check.ok),
+      "An earlier verification check failed; consult this preserved run before claiming completion",
+    );
+    return {
+      head,
+      sourceHashes: end,
+      checks: checks.length,
+      approvedWindow: Boolean(approvedWindow),
+      databaseCoverage: databaseCoverageBefore,
+    };
   },
 };
 async function dispatch(message) {
