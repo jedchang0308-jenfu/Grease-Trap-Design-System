@@ -37,6 +37,10 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 
 單機使用同一 session 快照與 guard，身分及任用由 `grease_trap_core.local_people` 提供，`administrator_application_id='grease-trap'` 明示本 App 管理員，完整能力由後端推導。前向遷移 `db/local/002_app_administrator.sql` 由既有 ledger 追蹤，為既有管理員補上該任用並撤銷受影響舊 session。後續任用異動保留於本機資料庫。測試涵蓋兩模式每個案件端點的允許與拒絕、管理員撤權、人物切換及衝突；上游有效資格為 fixture 的測試證據與實際 OrgMaster 聯測分別記錄。
 
+2026-12-03 已讀回 OrgMaster 候選 `db/migrations/082_dev070_application_admin_full_compatibility.sql`。權威定義為 `grease-trap.administration.2026-12-03.v1`，profile 為 `grease-trap-full-application-administration`，canonical SHA-256 為 `e3794ad997e3aef8497f9ae77c3f1d48d389dc4bd25ec54e8f054e44b736d785`。082 將通過精確中央定義驗證的 generic App 管理員與原 qualification administrator 合併至 `v_grease_trap_effective_roles_v2`，沿原有效資格 view 提供 v1 的 principal_id、employee_id、assignment_version、valid_until。consumer 在建 session 時核對此四欄與交接版本，平常案件操作使用本地快照。新增的 `read_grease_trap_grant_v2` 供讀回 application_admin 與定義綁定，既有 consumer 使用 v1。082 的撤權快照納入 administrator 狀態，保留與 App 的 Principal 交易鎖。
+
+此核對為 owning source 的靜態契約查核。正式 consumer 全操作證據來自真 App／PG 與代用 v1 有效資格，尚待主控將實際 082、具名中央任用、Portal 交接及 consumer 組合驗證。本機管理員全操作證據來自本 App 的 local_people 精確 App 任用及正常 1071 登入，該任用由本機資料庫管理。來源與中央 catalog 分別記錄，實際部署狀態以各 owner 的發布紀錄為準。
+
 | 修改內容 | 工程入口與行為 |
 | --- | --- |
 | 前端建置與登入 | 使用 `npm run build:platform` 產生同源頁面與後端。Platform 前端從 `GET /api/auth/session` 取得身分，收到 401 時提供登入入口。書籤保留案件或歷史報告路徑。[前端登入](../../src/ui/auth/platform-auth-provider.tsx) · [服務入口](../../server/main.ts) |
