@@ -1,0 +1,40 @@
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { build as viteBuild } from "vite";
+import { build as bundle } from "esbuild";
+
+const flags = process.argv.slice(2);
+if (
+  flags.length > 1 ||
+  flags.some((flag) => !["--integrated", "--prepare"].includes(flag))
+)
+  throw new Error(
+    "使用 local:host、local:host -- --integrated 或 local:prepare。",
+  );
+const target = flags[0]?.slice(2) ?? "standalone";
+const parent = resolve("tmp");
+await mkdir(parent, { recursive: true });
+const output = await mkdtemp(join(parent, "local-host-"));
+try {
+  const server = join(output, "local-host.mjs");
+  await bundle({
+    entryPoints: ["server/local-host.ts"],
+    outfile: server,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    packages: "external",
+    alias: { "@": resolve("src") },
+    define: { "import.meta.env.VITE_APP_MODE": JSON.stringify("platform") },
+  });
+  const ui = join(output, "ui");
+  if (target !== "prepare") {
+    await import("./prepare-report-fonts.mjs");
+    await viteBuild({ mode: "platform", build: { outDir: ui } });
+  }
+  const { runLocal } = await import(pathToFileURL(server).href);
+  await runLocal(target, ui);
+} finally {
+  await rm(output, { recursive: true, force: true });
+}

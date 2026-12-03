@@ -14,7 +14,11 @@ export async function applyMigrations() {
       await client.query(
         "CREATE TABLE IF NOT EXISTS grease_trap_core.migration_ledger (name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
       );
-      for (const name of ["001_cases.sql", "002_platform_sessions.sql"]) {
+      for (const name of [
+        "001_cases.sql",
+        "002_platform_sessions.sql",
+        "003_session_scope_audit.sql",
+      ]) {
         const sql = await readFile("db/migrations/" + name, "utf8");
         const checksum = createHash("sha256")
           .update(sql.replaceAll("\r\n", "\n"))
@@ -33,6 +37,9 @@ export async function applyMigrations() {
           "INSERT INTO grease_trap_core.migration_ledger(name,sha256) VALUES ($1,$2)",
           [name, checksum],
         );
+      }
+      if (process.env.GREASE_TRAP_ENVIRONMENT === "local") {
+        await client.query(await readFile("db/local/standalone.sql", "utf8"));
       }
     });
   } finally {

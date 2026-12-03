@@ -9,6 +9,13 @@
 ## 總任務清單
 
 - ◐ DEV-038 [交付點] [三系統正式發布完成／具資格同仁操作待驗] 油脂截留器計算系統接入 Jenfu Platform
+  - **DEV-021 本機介面交接（2026-12-03）**：新版建議單機 `http://127.0.0.1:1071`、整合 `http://127.0.0.1:1070`。Platform「其他」用整合 origin；唯一日常 callback 為 `http://127.0.0.1:1070/api/auth/jenfu-sso/callback`，client_id 為 `grease-trap`。書籤由 App 的 `/api/auth/jenfu-sso/start?returnTo=...` 起始。單機不用 callback。舊版沿用 dev:local / Firebase 1060～1065，1068 為 preview。
+  - 兩模式需連到**同一個本機 PostgreSQL database**（`grease_trap_core` 案件、不可變版次及 session；無獨立附件庫）。整合需同庫可呼叫 `platform_contract.read_grease_trap_principal_auth_state_v1(text)`、`orgmaster_contract.read_grease_trap_grant_v1(text,text)`，發布者在同交易中先呼叫 `grease_trap_contract.invalidate_principal_sessions_v1(text)`。單機不讀中央 schema。請 Platform 提供本機 v5 token endpoint 適用的服務身分驗證設定、可接受的 Google 與中央測試 identityIssuer、共用資料服務綁定。現有正式交換用 metadata service，不能作為本機依賴。
+  - **本機候選交付**：工作樹 `C:/Users/user/.codex/worktrees/1857/Grease-Trap-Design-System`、分支 `codex/dev038-local-host`，基底為遠端預設分支 `codex/firebase-refactor@7811fe8`（與原 DEV-038 候選 `4bc72d7` 內容一致）。新增 `local:prepare`、`local:host`、`local:host -- --integrated`，單機啟動與業務請求均不讀相鄰 Platform checkout。外部管理 PG 可直接綁定；共用資料服務透過本 App 已安裝的 CLI acquire/release，包含工作樹、模式、origin 及原 lease。
+  - **2026-12-03 自查**：63 項 unit、8 項 PostgreSQL／HTTP／無視窗 Chromium 測試通過，lint、typecheck、build:platform、diff check 通過。單機建案計算、存版、整合讀回歷史報告、人物切換、直接 API 的 admin-only 拒絕、中央撤權鎖及本機任用異動撤 session 已驗。上游契約由隔離 fixture 提供，整合產品瀏覽器測試沿原 v5 fixture。中央 v1 的 exact issuer/source/audience、有效期間與非整合入口拒絕由 unit 驗證。原始登入表單曾因 no-referrer 送出 Origin null 而遭 403，已改 same-origin 並以原生登入／登出表單重驗。
+  - **正常入口與資料服務證據**：`output/dev038-local-host/normal-entry.json`、`integration.json`、`unit.json`。從正常啟動模組建立兩個自有實例（15772／15773），封裝後的資料服務套件安裝於本工作樹 tmp；同時持有兩筆需求，驗登入重整登出、先停一個後另一個仍可寫入、全停重開讀回案件，最後 demands 為空。測試資料庫 `grease_local_dev038`，叢集 `tmp/dev038-pg/data`、127.0.0.1:55479，僅本任務隔離資料。所有 App 測試 listener 已結束，PG 收尾停庫後保留供主控重現，跨專案聯測完成後可清除該 tmp 目錄。
+  - **格式檢查**：Windows 原生 `npm run format:check` 因基底 CRLF 對 Prettier 預設 LF 有 71 檔差異。使用同一規則加 `--end-of-line auto` 檢查全部 src/server/scripts/tests 與根設定通過。未批次重排原檔；Linux PR CI 另驗原命令。
+  - **中央配合與未驗**：Portal 登錄本節 origin／callback，依定稿 `contracts/local-host-handoff/v1` 向此 client 提供專用 local token（Portal 只存雜湊），整合 Google 與 central-test 均以該 caller 一次交換；產品 v5 與本機 v1 分別驗各自 issuer。需安裝候選資料服務套件、準備共用 database 的 001～003 及中央資格契約／具名測試人員。主控實際 Portal→App、OrgMaster 撤資格→App、Google 真實非正式登入、managed PG 與全套共存尚待主控隔離驗收。保留草稿 PR，合併及正式發布待主控確認。
   - 目標：同仁從 Portal 進入本系統，依授權處理案件與報告。
   - 規格：[SPEC-004 接入流程、責任與驗收](specs/SPEC-004-jenfu-platform-onboarding.md)。
   - 隔離驗證：Portal「其他」入口、SSO 交接、建案與重載、OrgMaster 撤權及全域登出聯測共 5 項通過。舊 Firebase 版在模擬器的桌機、平板與手機流程均通過。另以合成案件完成 PostgreSQL 備份還原，核對主檔、歷史快照、遷移雜湊與權限後重跑遷移成功。

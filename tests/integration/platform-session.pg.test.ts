@@ -12,13 +12,195 @@ import {
   sessionCookie,
   transactionCookie,
   validateHandoff,
+  cookieNames,
   type SsoConfig,
 } from "../../server/auth/sso";
 import { sessionActor } from "../../server/auth/session";
+const url = process.env.SESSION_TEST_DATABASE_URL;
+
+it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
+  "isolates local identities, rejects admin-only access, shares history and fences local revocation",
+  async () => {
+    const localConfig: SsoConfig = { ...config, local: { mode: "standalone" } };
+    const localApp = createApp(pool, localConfig, "dist-platform");
+    await new Promise<void>((ok) => localApp.listen(0, "127.0.0.1", ok));
+    localConfig.appOrigin =
+      "http://127.0.0.1:" + (localApp.address() as AddressInfo).port;
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const upstream: string[] = [];
+      await page.route("**/*", (route) => {
+        const dest = new URL(route.request().url());
+        if (
+          ["http:", "https:"].includes(dest.protocol) &&
+          dest.origin !== localConfig.appOrigin &&
+          dest.origin !== config.appOrigin
+        ) {
+          upstream.push(dest.origin);
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await page.goto(localConfig.appOrigin + "/cases");
+      await page.getByRole("link", { name: "選擇本機測試身分" }).click();
+      await page
+        .getByRole("button", { name: "測試工程師", exact: true })
+        .click();
+      const { createCalculatedReport } = await import("./local-flow.inc");
+      await createCalculatedReport(page);
+      const group = new URL(page.url()).pathname.split("/")[2];
+      const endpoint = "/api/cases/" + group;
+      const headers = { origin: localConfig.appOrigin };
+      const oldCookies = await page.context().cookies();
+      const raw = oldCookies.find(
+        (c) => c.name === cookieNames(localConfig).session,
+      )!;
+      const oldToken = raw.name + "=" + raw.value;
+      const api = page.context().request;
+      async function authHeaders() {
+        const current = (await page.context().cookies()).find(
+          (c) => c.name === cookieNames(localConfig).session,
+        );
+        return {
+          origin: localConfig.appOrigin,
+          cookie: current ? current.name + "=" + current.value : "",
+        };
+      }
+      const request = {
+        get: async (url: string) =>
+          api.get(url, { headers: await authHeaders() }),
+        post: async (
+          url: string,
+          options: { headers: typeof headers; data: unknown },
+        ) => api.post(url, { ...options, headers: await authHeaders() }),
+      };
+      const record = await (
+        await request.get(localConfig.appOrigin + endpoint)
+      ).json();
+      const exported = await request.post(
+        localConfig.appOrigin + endpoint + "/reports/export",
+        { headers, data: { expectedVersion: record.version } },
+      );
+      expect(exported.status()).toBe(200);
+      const current = await (
+        await request.get(localConfig.appOrigin + endpoint)
+      ).json();
+      expect(
+        (
+          await request.post(localConfig.appOrigin + endpoint + "/revisions", {
+            headers,
+            data: { expectedVersion: current.version },
+          })
+        ).status(),
+      ).toBe(200);
+      const integrated = await login("B".repeat(42) + "X");
+      const read = await fetchApp(endpoint + "/revisions/1/report", {
+        headers: { cookie: integrated.cookie! },
+      });
+      expect(read.status).toBe(200);
+      expect(
+        (
+          await pool.query(
+            "SELECT DISTINCT identity_source FROM grease_trap_core.case_activity WHERE case_group_id=$1",
+            [group],
+          )
+        ).rows,
+      ).toEqual([{ identity_source: "standalone-test" }]);
+      await page.getByRole("link", { name: "切換測試身分" }).click();
+      await page
+        .getByRole("button", { name: "本系統管理員", exact: true })
+        .click();
+      await page
+        .getByText("需要油脂截留器應用資格才能處理案件。", { exact: true })
+        .waitFor();
+      expect(
+        (
+          await request.post(localConfig.appOrigin + "/api/cases", {
+            headers,
+            data: {},
+          })
+        ).status(),
+      ).toBe(403);
+      expect(
+        (
+          await fetch(localConfig.appOrigin + "/api/auth/session", {
+            headers: { cookie: oldToken },
+          })
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await fetchApp("/api/auth/session", {
+            headers: { cookie: integrated.cookie! },
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await fetchApp("/api/auth/session", {
+            headers: { cookie: sessionCookie + "=" + raw.value },
+          })
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await request.get(localConfig.appOrigin + "/api/auth/jenfu-sso/start")
+        ).status(),
+      ).toBe(404);
+      expect(
+        (
+          await fetchApp("/api/auth/local/login", {
+            method: "POST",
+            headers: {
+              origin: config.appOrigin,
+              "content-type": "application/x-www-form-urlencoded",
+            },
+            body: "person=grease-local:engineer",
+          })
+        ).status,
+      ).toBe(404);
+      await page.getByRole("link", { name: "切換測試身分" }).click();
+      await page
+        .getByRole("button", { name: "測試工程師", exact: true })
+        .click();
+      await page.goto(
+        localConfig.appOrigin + "/cases/" + group + "/history/1/report",
+      );
+      await page.reload();
+      await page.locator('iframe[title="歷史版本報告預覽"]').waitFor();
+      await pool.query(
+        "UPDATE grease_trap_core.local_people SET enabled=false WHERE id='grease-local:engineer'",
+      );
+      expect(
+        (
+          await request.post(localConfig.appOrigin + endpoint + "/revisions", {
+            headers,
+            data: { expectedVersion: 1 },
+          })
+        ).status(),
+      ).toBe(401);
+      expect(
+        (
+          await fetchApp("/api/auth/session", {
+            headers: { cookie: integrated.cookie! },
+          })
+        ).status,
+      ).toBe(200);
+      expect(upstream).toEqual([]);
+    } finally {
+      await pool.query(
+        "UPDATE grease_trap_core.local_people SET enabled=true WHERE id='grease-local:engineer'",
+      );
+      await browser.close();
+      await new Promise<void>((ok) => localApp.close(() => ok()));
+    }
+  },
+  60000,
+);
 
 // Two central contracts are represented by fixture projections. The application
 // server, session cookies, transaction fences, business commands and PostgreSQL are real.
-const url = process.env.SESSION_TEST_DATABASE_URL;
 let platform = "https://platform.invalid";
 const config: SsoConfig = {
   appOrigin: "",
@@ -120,8 +302,13 @@ beforeAll(async () => {
     INSERT INTO orgmaster_contract.fixture_grants VALUES ('alice','alice',4,null),('bob','bob',4,null);
     CREATE FUNCTION orgmaster_contract.read_grease_trap_grant_v1(p text,e text) RETURNS SETOF orgmaster_contract.fixture_grants LANGUAGE SQL AS $$SELECT * FROM orgmaster_contract.fixture_grants WHERE principal_id=p AND employee_id=e$$;
   `);
-  for (const f of ["001_cases.sql", "002_platform_sessions.sql"])
+  for (const f of [
+    "001_cases.sql",
+    "002_platform_sessions.sql",
+    "003_session_scope_audit.sql",
+  ])
     await pool.query(await readFile("db/migrations/" + f, "utf8"));
+  await pool.query(await readFile("db/local/standalone.sql", "utf8"));
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
   config.appOrigin = "http://127.0.0.1:" + (app.address() as AddressInfo).port;
   await new Promise<void>((ok) => broker.listen(0, "127.0.0.1", ok));

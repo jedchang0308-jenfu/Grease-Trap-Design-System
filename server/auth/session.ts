@@ -38,6 +38,8 @@ export async function createSession(
   previous: string,
 ) {
   const { principalId, employeeId } = handoff.identity;
+  if (principalId.startsWith("grease-local:"))
+    throw httpError(403, "無效的中央人員識別。");
   await lockPrincipal(client, principalId);
   const state = await client.query(
     "SELECT principal_id, auth_epoch, revoked_before FROM platform_contract.read_grease_trap_principal_auth_state_v1($1)",
@@ -49,8 +51,11 @@ export async function createSession(
     row.principal_id !== principalId ||
     Number(row.auth_epoch) !== handoff.authState.authEpoch ||
     (row.revoked_before &&
-      Date.parse(handoff.authentication.authenticatedAt) <=
-        new Date(row.revoked_before).getTime())
+      Date.parse(
+        "authenticatedAt" in handoff
+          ? handoff.authenticatedAt
+          : handoff.authentication.authenticatedAt,
+      ) <= new Date(row.revoked_before).getTime())
   ) {
     throw httpError(403, "登入狀態已變更，請重新登入。");
   }
@@ -78,49 +83,121 @@ export async function createSession(
     expiry <= now
   )
     throw httpError(403, "登入交接已逾時。");
+  return issueSession(client, previous, {
+    principalId,
+    displayName: employeeId,
+    expiry,
+    version: grant.assignment_version,
+    mode: "integrated",
+    caseAccess: true,
+    source:
+      "source" in handoff
+        ? handoff.source
+        : handoff.authentication.signInProvider,
+    issuer: handoff.identity.identityIssuer,
+  });
+}
+
+export type SessionMode = "standalone" | "integrated";
+export async function localLogin(
+  client: PoolClient,
+  id: string,
+  previous: string,
+) {
+  if (!id.startsWith("grease-local:") || id.length > 128)
+    throw httpError(403, "無效的本機測試人員。");
+  await lockPrincipal(client, id);
+  const person = (
+    await client.query(
+      "SELECT display_name, enabled, case_access FROM grease_trap_core.local_people WHERE id=$1",
+      [id],
+    )
+  ).rows[0];
+  if (!person?.enabled) throw httpError(403, "此測試人員不存在或已停用。");
+  return issueSession(client, previous, {
+    principalId: id,
+    displayName: person.display_name,
+    caseAccess: person.case_access,
+    version: 1,
+    mode: "standalone",
+    source: "standalone-test",
+    issuer: "grease-trap:local",
+    expiry: Date.now() + 8 * 3600000,
+  });
+}
+
+async function issueSession(
+  client: PoolClient,
+  previous: string,
+  scope: {
+    principalId: string;
+    displayName: string;
+    expiry: number;
+    version: number;
+    mode: SessionMode;
+    caseAccess: boolean;
+    source: string;
+    issuer: string;
+  },
+) {
   const value = opaque();
-  if (previous) await endSession(client, previous);
+  if (previous) await endSession(client, previous, scope.mode);
   await client.query(
     "DELETE FROM grease_trap_core.sessions WHERE token_hash IN (SELECT token_hash FROM grease_trap_core.sessions WHERE expires_at <= now() ORDER BY expires_at, token_hash LIMIT 50)",
   );
   await client.query(
-    "INSERT INTO grease_trap_core.sessions(token_hash, principal_id, employee_id, assignment_version, expires_at) VALUES ($1,$2,$3,$4,$5)",
+    "INSERT INTO grease_trap_core.sessions(token_hash,principal_id,employee_id,assignment_version,expires_at,session_mode,case_access,identity_source,identity_issuer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     [
       digest(value),
-      principalId,
-      employeeId,
-      grant.assignment_version,
-      new Date(expiry),
+      scope.principalId,
+      scope.displayName,
+      scope.version,
+      new Date(scope.expiry),
+      scope.mode,
+      scope.caseAccess,
+      scope.source,
+      scope.issuer,
     ],
   );
-  return { value, seconds: Math.floor((expiry - now) / 1000) };
+  return { value, seconds: Math.floor((scope.expiry - Date.now()) / 1000) };
 }
-export async function sessionActor(client: PoolClient, token: string) {
+export async function sessionActor(
+  client: PoolClient,
+  token: string,
+  mode: SessionMode = "integrated",
+) {
   if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) throw httpError(401, "請重新登入。");
   const tokenHash = digest(token);
   const query =
-    "SELECT principal_id, employee_id FROM grease_trap_core.sessions WHERE token_hash=$1 AND expires_at > clock_timestamp()";
-  const first = (await client.query(query, [tokenHash])).rows[0];
+    "SELECT principal_id, employee_id,case_access,identity_source,identity_issuer FROM grease_trap_core.sessions WHERE token_hash=$1 AND session_mode=$2 AND expires_at > clock_timestamp()";
+  const first = (await client.query(query, [tokenHash, mode])).rows[0];
   if (!first) throw httpError(401, "請重新登入。");
   await lockPrincipal(client, first.principal_id);
   await client.query(
     "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 1))",
     [tokenHash],
   );
-  const current = (await client.query(query, [tokenHash])).rows[0];
+  const current = (await client.query(query, [tokenHash, mode])).rows[0];
   if (!current) throw httpError(401, "請重新登入。");
   return {
     id: String(current.principal_id),
     displayName: String(current.employee_id),
+    caseAccess: current.case_access as boolean,
+    source: String(current.identity_source),
+    issuer: current.identity_issuer as string | null,
   };
 }
-export async function endSession(client: PoolClient, token: string) {
+export async function endSession(
+  client: PoolClient,
+  token: string,
+  mode: SessionMode = "integrated",
+) {
   const tokenHash = digest(token);
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [
     tokenHash,
   ]);
   await client.query(
-    "DELETE FROM grease_trap_core.sessions WHERE token_hash=$1",
-    [tokenHash],
+    "DELETE FROM grease_trap_core.sessions WHERE token_hash=$1 AND session_mode=$2",
+    [tokenHash, mode],
   );
 }

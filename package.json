@@ -13,6 +13,8 @@
     "predev:local": "npm run prepare:report-fonts",
     "dev:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-firebase-emulators.ps1",
     "dev:e2e": "node scripts/start-e2e-server.mjs",
+    "local:host": "node --env-file-if-exists=.grease-local.env scripts/local-host.mjs",
+    "local:prepare": "node --env-file-if-exists=.grease-local.env scripts/local-host.mjs --prepare",
     "prebuild": "npm run prepare:report-fonts",
     "build": "vite build",
     "build:platform": "npm run prepare:report-fonts && vite build --mode platform && vite build --mode platform --config vite.server.config.ts",
