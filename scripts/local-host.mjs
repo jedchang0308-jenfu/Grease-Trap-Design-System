@@ -13,6 +13,10 @@ if (
     "使用 local:host、local:host -- --integrated 或 local:prepare。",
   );
 const target = flags[0]?.slice(2) ?? "standalone";
+if (!process.env.DATABASE_URL)
+  throw new Error(
+    "尚未設定本機案件庫。請先在 .grease-local.env 設定 DATABASE_URL，再執行 npm run local:prepare。",
+  );
 const parent = resolve("tmp");
 await mkdir(parent, { recursive: true });
 const output = await mkdtemp(join(parent, "local-host-"));

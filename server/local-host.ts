@@ -181,6 +181,7 @@ export async function runLocal(operation: string, staticRoot: string) {
         throw new Error("整合資料庫缺少 Platform 或 OrgMaster 資格讀取契約。");
     }
     ready = !stopping;
+    console.log("\nLocal URL: " + origin.origin + "\n");
     console.log(
       `grease-trap ${mode} ${origin.origin} · ${process.cwd()} · ${db.hostname}:${db.port || 5432}${db.pathname}`,
     );
