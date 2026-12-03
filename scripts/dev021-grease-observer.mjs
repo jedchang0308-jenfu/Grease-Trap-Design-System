@@ -120,11 +120,18 @@ async function request(
 }
 async function json(url, options, expected = 200) {
   const response = await request(url, options);
-  const value = await response.json();
+  let value;
+  try {
+    value = await response.json();
+  } catch {
+    assert.fail(
+      "Native API returned a non-JSON body, status " + response.status,
+    );
+  }
   assert.equal(
     response.status,
     expected,
-    "Native API returned " + response.status + " " + (value.code ?? ""),
+    "Native API returned " + response.status,
   );
   return value;
 }
@@ -795,7 +802,17 @@ async function dispatch(message) {
     result.ok = true;
   } catch (error) {
     result.ok = false;
-    result.error = error.message;
+    result.error =
+      error.code === "ERR_ASSERTION"
+        ? error.message.split("\n")[0]
+        : "Observer action failed";
+    result.errorName = error.name;
+    if (typeof error.code === "string" && /^[A-Z0-9_]{1,64}$/.test(error.code))
+      result.errorCode = error.code;
+    if (["number", "boolean"].includes(typeof error.actual))
+      result.actual = error.actual;
+    if (["number", "boolean"].includes(typeof error.expected))
+      result.expected = error.expected;
   }
   checks.push(result);
   await mkdir(root, { recursive: true });
