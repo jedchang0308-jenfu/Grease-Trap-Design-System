@@ -14,14 +14,18 @@ const app = "http://127.0.0.1:12070";
 const standalone = "http://127.0.0.1:12071";
 const portal = "http://localhost:12000";
 const traceFile = resolve(root, "query-trace.jsonl");
-const fixture = JSON.parse(
-  await readFile(resolve(root, "central-standalone.json"), "utf8"),
-);
-const casePath = "/api/cases/" + fixture.caseGroupId;
+const newCaseMode = process.env.GREASE_OBSERVER_NEW_CASE === "true";
+let fixture = newCaseMode
+  ? { normalPaths: {} }
+  : JSON.parse(
+      await readFile(resolve(root, "central-standalone.json"), "utf8"),
+    );
+let casePath = fixture.caseGroupId ? "/api/cases/" + fixture.caseGroupId : null;
+let creationAttempted = false;
 const cookieJars = new Map();
 let target;
 let lastRow;
-let oldLogin;
+const oldLogins = new Map();
 let approvedWindow;
 let databaseCoverageBefore;
 const checks = [];
@@ -321,6 +325,7 @@ function calculation(row, people) {
   };
 }
 async function readCase(origin = app) {
+  assert(casePath, "Create this run's case before reading or changing it");
   const row = await json(origin + casePath);
   if (origin === app) lastRow = row;
   return {
@@ -455,6 +460,7 @@ const handlers = {
       before.ready > 0,
       "Application instrumentation must be loaded before the login window",
     );
+    const returnTo = fixture.normalPaths.historicalReport ?? "/cases";
     let callback;
     if (message.entry === "catalog") {
       const launch = await request(portal + "/api/apps/grease-trap/launch");
@@ -466,18 +472,11 @@ const handlers = {
       const auth = await request(start.headers.get("location"));
       assert.equal(auth.status, 303);
       callback = auth.headers.get("location");
-    } else
-      callback = await authorize(
-        cookieJars,
-        fixture.normalPaths.historicalReport,
-      );
+    } else callback = await authorize(cookieJars, returnTo);
     const accepted = await request(callback);
     assert.equal(accepted.status, 303);
     if (message.entry !== "catalog")
-      assert.equal(
-        accepted.headers.get("location"),
-        fixture.normalPaths.historicalReport,
-      );
+      assert.equal(accepted.headers.get("location"), returnTo);
     const after = await counts(),
       delta = difference(after, before);
     assert.equal(
@@ -504,9 +503,121 @@ const handlers = {
     assert.equal(actor.actor.id, target.principalId);
     return {
       principalId: actor.actor.id,
+      source: actor.actor.source,
+      evidenceClass: "central-test-http",
       entry: message.entry ?? "bookmark",
       counts: delta,
     };
+  },
+  async create() {
+    await windowReady();
+    assert(
+      newCaseMode,
+      "Creation requires explicit GREASE_OBSERVER_NEW_CASE=true",
+    );
+    assert(
+      !creationAttempted && !casePath,
+      "Do not retry a create with an unknown outcome; read back its recorded title first",
+    );
+    assert(target?.principalId, "Login before creating this run's case");
+    creationAttempted = true;
+    const title = "DEV021 central-test HTTP " + runId;
+    const journal = resolve(root, "observer-created-case-" + runId + ".json");
+    await writeFile(
+      journal,
+      JSON.stringify(
+        {
+          runId,
+          title,
+          phase: "CREATE_INTENT",
+          evidenceClass: "central-test-http",
+        },
+        null,
+        2,
+      ) + "\n",
+      { mode: 0o600 },
+    );
+    return business(async () => {
+      const actor = await json(app + "/api/auth/session");
+      assert.equal(actor.actor.id, target.principalId);
+      const row = await json(app + "/api/cases", {
+        method: "POST",
+        body: {
+          title,
+          customer: "DEV021 isolated test",
+          location: "disposable local database",
+          purpose: "Central-test HTTP acceptance",
+          taskCode: "T02_DINERS_TO_DESIGN",
+          mode: "CURRENT_QG",
+        },
+      });
+      assert.match(row.case_group_id, /^[a-f0-9-]{36}$/);
+      assert.equal(row.created_by, target.principalId);
+      fixture = {
+        caseGroupId: row.case_group_id,
+        caseNo: row.case_no,
+        normalPaths: {
+          case: "/cases/" + row.case_group_id,
+          report: "/cases/" + row.case_group_id + "/report",
+          history: "/cases/" + row.case_group_id + "/history",
+          historicalReport: "/cases/" + row.case_group_id + "/history/1/report",
+        },
+      };
+      casePath = "/api/cases/" + fixture.caseGroupId;
+      await writeFile(
+        journal,
+        JSON.stringify(
+          {
+            runId,
+            title,
+            phase: "CREATED",
+            evidenceClass: "central-test-http",
+            ...fixture,
+          },
+          null,
+          2,
+        ) + "\n",
+        { mode: 0o600 },
+      );
+      return readCase();
+    });
+  },
+  async revision() {
+    await windowReady();
+    assert(
+      newCaseMode && creationAttempted && casePath,
+      "Archive only this run's newly created case",
+    );
+    return business(async () => {
+      await readCase();
+      const prior = lastRow;
+      assert(prior.report_draft, "Save a report before archiving its revision");
+      await json(app + casePath + "/revisions", {
+        method: "POST",
+        body: { expectedVersion: prior.version },
+      });
+      const current = await readCase();
+      assert.equal(current.revision, prior.revision_no + 1);
+      const archivedResponse = await json(
+        app + casePath + "/revisions/" + prior.revision_no,
+      );
+      const archived = archivedResponse.revision;
+      assert.equal(archived.version, prior.version);
+      assert.equal(
+        archived.report_draft.snapshotHash,
+        prior.report_draft.snapshotHash,
+      );
+      const report = await json(
+        app + casePath + "/revisions/" + prior.revision_no + "/report",
+      );
+      assert(report.formalHtml.includes(fixture.caseNo));
+      return {
+        current,
+        archivedRevision: prior.revision_no,
+        archivedVersion: prior.version,
+        snapshotHash: prior.report_draft.snapshotHash,
+      };
+    });
   },
   async authority(message) {
     const window = await windowReady();
@@ -638,18 +749,26 @@ const handlers = {
       integratedPrincipalId: actor.actor.id,
     };
   },
-  async stageOldLogin() {
+  async stageOldLogin(message) {
     await windowReady();
+    const slot = message.slot ?? "default";
+    assert.match(slot, /^[a-z0-9-]{1,32}$/);
+    assert(!oldLogins.has(slot), "Do not replace an untested old proof");
     await readCase();
     const jars = new Map(
       [...cookieJars].map(([host, jar]) => [host, new Map(jar)]),
     );
-    oldLogin = {
+    oldLogins.set(slot, {
       jars,
       callback: await authorize(jars, fixture.normalPaths.historicalReport),
       at: Date.now(),
+    });
+    return {
+      staged: true,
+      slot,
+      caseVersion: lastRow.version,
+      expiresInSeconds: 60,
     };
-    return { staged: true, caseVersion: lastRow.version, expiresInSeconds: 60 };
   },
   async rejected(message) {
     assert(
@@ -671,7 +790,9 @@ const handlers = {
       counts: difference(await counts(), before),
     };
   },
-  async oldLoginRejected() {
+  async oldLoginRejected(message) {
+    const slot = message.slot ?? "default";
+    const oldLogin = oldLogins.get(slot);
     assert(oldLogin, "Stage the old login immediately before prepare");
     assert(
       Date.now() - oldLogin.at < 50000,
@@ -711,8 +832,9 @@ const handlers = {
         .status,
       401,
     );
-    oldLogin = null;
+    oldLogins.delete(slot);
     return {
+      slot,
       rejectedBeforeExpiry: true,
       nativeSessionStatus: 401,
       counts: delta,
@@ -765,6 +887,7 @@ const handlers = {
     return { nativeSessionStatus: 401 };
   },
   async finish() {
+    assert.equal(oldLogins.size, 0, "A staged old proof has not been tested");
     const end = await sources();
     assert.deepEqual(
       end,
