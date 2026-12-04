@@ -41,6 +41,10 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 
 若工具檢查範圍需分段，可結束已完成的 observer 後，以 `GREASE_CASE_FIXTURE_FILE=observer-created-case-<runId>.json` 載入其成功建案收據；不要啟用新案件模式，也不要覆寫舊 fixture。新 observer 仍須重新核對 arm／正常登入並保留自己的來源 hash。`rejected` 對同一舊 session 分別驗 session、案件 GET 與有效 CAS 計算命令均為 401；恢復前後的舊交接須各用獨立 slot，不以重用已消費 code 的拒絕替代。
 
+兩個 slot 還必須使用各自正常建立的中央合成 Portal session。中央 ledger 對 `(sessionId,clientId)` 只保留最新 code；只分開 PKCE jar、共用來源 session 會使第一份 code 在撤權前已被第二份取代。`stageOldLogin` 因此在記憶體內隔離 Portal cookie jar，正常測試登入並核對同一 Principal，檢查兩份來源 session cookie 不重複後才啟動原生 PKCE；不輸出來源 cookie 或 code。舊工具的 HTTP 拒絕觀察保留，但第一份 code 的撤權因果判定必須補驗，不能以來源覆蓋或恢復後的另一份拒絕代替。
+
+補驗時可輸出單向 `codeDigest` 作 owner 對帳，原始 code／cookie 仍只在 observer 記憶體。Platform owner 在兩份交接暫存後，以既有 ledger 的唯讀介面回傳這兩個 digest 的 active 狀態、精確 expiresAt 及來源 session 互異的去識別證明；不得用會消耗 code 的交換作存活正控制。正常交換正控制使用第三個獨立合成 context，放在一般業務計數窗外。確認兩份均未被 supersede／使用且未到期，再觸發 Org 正常撤回；callback 拒絕時間須逐份與原 expiresAt 對照。
+
 撤權窗口由主控串接，observer 不送任用：先完成 Org revoke preview／CAS，再以 `stageOldLogin` 的不同 `slot`（例如 `after-revoke`、`after-restore`）各留一份獨立舊交接。Org 正常提交並讀回 native hook／publication 收據後，送 `rejected` 及 `oldLoginRejected(slot=after-revoke)`；Org 以新 CAS 正常恢復後，先送 `oldLoginRejected(slot=after-restore)`，再 `authority → login → save → read → logout → finish`。兩份舊交接均須在 50 秒內開始拒絕探測、55 秒內取得實際交換回應；逾時或 provider／network 失敗不能算撤權通過。一般業務零上游的量測窗口必須隔開 grant／login／authority probe／正控制與其他 caller；driver 計數搭配來源與 DB helper 覆蓋，若追加 PG function 統計，由 PG owner 控制既有設定、精確函式 before／after 及正控制，不改 runtime 權限。真人 Edge 登入／報告已取得的證據與後端合成案例分開引用；預設 PDF 為瀏覽器列印，實際另存另驗。
 
 2026-12-03 管理員全權更新採既有 `orgmaster_contract.read_grease_trap_grant_v1(principalId,employeeId)`。正式 App 後端核對 Principal、Employee、assignmentVersion 與有效期間後，將資格快照綁到原生 session，所有案件操作沿同一 server guard。OrgMaster 負責將精確本 App 的有效管理員任用（含權威 catalog／definition 綁定）納入此投影及原生撤權流程；本 App 只消費原有四欄回傳，無另一份角色 catalog／definition hash。有效的一般使用者與本 App 管理員均可操作本產品全部案件 API。主控需以實際 owner 候選證明精確 App、任用失效與版本切換。管理員操作仍受案件版次、計算前提、不可變歷史及交易檢查約束。

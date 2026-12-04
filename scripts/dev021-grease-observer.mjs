@@ -32,6 +32,7 @@ const cookieJars = new Map();
 let target;
 let lastRow;
 const oldLogins = new Map();
+const oldLoginSourceSessions = new Set();
 let approvedWindow;
 let databaseCoverageBefore;
 const checks = [];
@@ -764,14 +765,49 @@ const handlers = {
     const jars = new Map(
       [...cookieJars].map(([host, jar]) => [host, new Map(jar)]),
     );
+    // The Portal permits one outstanding code per source session/client.
+    // Issue each proof from a normal, separate synthetic Portal session so
+    // staging the second proof cannot invalidate the first before revocation.
+    jars.delete(new URL(portal).hostname);
+    await json(portal + "/api/auth/local-test/session", {
+      method: "POST",
+      body: { identityId: target.identityId },
+      jars,
+    });
+    const source = await json(portal + "/api/auth/me", { jars });
+    assert.equal(source.user.principalId, target.principalId);
+    const sourceKey = createHash("sha256")
+      .update(JSON.stringify([...jarFor(jars, portal)]))
+      .digest("hex");
+    assert(jarFor(jars, portal).size > 0);
+    assert.notEqual(
+      sourceKey,
+      createHash("sha256")
+        .update(JSON.stringify([...jarFor(cookieJars, portal)]))
+        .digest("hex"),
+    );
+    assert(
+      !oldLoginSourceSessions.has(sourceKey),
+      "Old proofs require separate source sessions",
+    );
+    oldLoginSourceSessions.add(sourceKey);
+    const callback = await authorize(
+      jars,
+      fixture.normalPaths.historicalReport,
+    );
+    const codeDigest = createHash("sha256")
+      .update(new URL(callback).searchParams.get("code"))
+      .digest("hex");
     oldLogins.set(slot, {
       jars,
-      callback: await authorize(jars, fixture.normalPaths.historicalReport),
+      callback,
       at: Date.now(),
     });
     return {
       staged: true,
       slot,
+      independentSyntheticPortalSession: true,
+      codeDigest,
       caseVersion: lastRow.version,
       expiresInSeconds: 60,
     };
