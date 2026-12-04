@@ -5,6 +5,8 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     "loading",
   );
   const [attempt, setAttempt] = useState(0);
+  const [standalone, setStandalone] = useState(false);
+  const [caseAccess, setCaseAccess] = useState(true);
   const [displayName, setDisplayName] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -13,17 +15,19 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         cache: "no-store",
         signal: controller.signal,
       });
+      setStandalone(result.headers.get("X-Grease-Login-Mode") === "standalone");
       if (result.status === 401) {
         setState("login");
         return;
       }
       if (!result.ok) throw new Error();
       const { actor } = (await result.json()) as {
-        actor: { id: string; displayName: string };
+        actor: { id: string; displayName: string; caseAccess: boolean };
       };
       if (!actor?.id || !actor.displayName) throw new Error();
       if (!controller.signal.aborted) {
         setDisplayName(actor.displayName);
+        setCaseAccess(actor.caseAccess);
         setState("ready");
       }
     }
@@ -34,16 +38,15 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     });
     return () => controller.abort();
   }, [attempt]);
-  if (state === "loading")
-    return <div role="status">確認 Platform 登入狀態中…</div>;
+  if (state === "loading") return <div role="status">確認登入狀態中…</div>;
   if (state === "login") {
     const destination = encodeURIComponent(window.location.pathname);
     return (
       <a
         className="button primary"
-        href={`/api/auth/jenfu-sso/start?returnTo=${destination}`}
+        href={`${standalone ? "/login" : "/api/auth/jenfu-sso/start"}?returnTo=${destination}`}
       >
-        使用 Jenfu Platform 登入
+        {standalone ? "選擇本機測試身分" : "使用 Jenfu Platform 登入"}
       </a>
     );
   }
@@ -60,7 +63,20 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     );
   return (
     <>
-      {children}
+      {caseAccess ? (
+        children
+      ) : (
+        <p role="status">需要油脂截留器應用資格才能處理案件。</p>
+      )}
+      {standalone && (
+        <a
+          href={
+            "/login?returnTo=" + encodeURIComponent(window.location.pathname)
+          }
+        >
+          切換測試身分
+        </a>
+      )}
       <form
         className="platform-session-controls"
         method="post"

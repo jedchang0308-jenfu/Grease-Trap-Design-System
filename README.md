@@ -33,6 +33,18 @@ production build 只產生 `dist/` 靜態檔案。專案不使用 server runtime
 
 ## 本機需求
 
+### 新版案件後端的兩個本機入口
+
+在本工作樹建立已忽略版控的 `.grease-local.env`，設定 `DATABASE_URL` 到已建立的 loopback PostgreSQL database，名稱使用 `grease_*` 或 `jenfu_local_*`。單機與整合使用同一個 database，案件與歷史保存在 `grease_trap_core`。外部管理的 PostgreSQL 由原管理者啟停。
+
+首次對隔離的本機 database 執行 `npm run local:prepare`。此命令需具備建立本機 schema／角色及切換 migrator 角色的資料庫身分，會保留既有案件並依 checksum 重用遷移。平常執行 `npm run local:host`，預設開在 `http://127.0.0.1:1071`，由本 App 的測試工程師或本系統管理員登入。工程師具備既有單一應用資格，本系統管理員透過明示的 `administrator_application_id='grease-trap'` 取得完整案件操作；一般無資格者與別的 App 管理員回應 403。停用或變更 `grease_trap_core.local_people` 的任用會先撤掉該人物舊 session。現有本機資料庫由 ledger 追蹤的 `db/local/002_app_administrator.sql` 前向更新，重跑 prepare 保留後續人工任用異動。
+
+`npm run local:host -- --integrated` 預設使用 `http://127.0.0.1:1070`。需額外設定 `PLATFORM_ORIGIN`（日常 Portal 1000）、`IDENTITY_ISSUER`（既有 Google identity issuer）、`GREASE_TRAP_TEST_IDENTITY_ISSUER`（中央測試 issuer）及 `GREASE_TRAP_LOCAL_SERVICE_TOKEN`（本 client 的私有服務 token）。callback 固定為 `/api/auth/jenfu-sso/callback`，完整網址須登錄於 Portal。Google 沿 v5，中央測試沿 `jenfu.local-host-handoff.v1`，兩者於後端一次兌換並共用既有資格查詢與撤權鎖。整合資料庫須由各 owner 準備 Platform 與 OrgMaster 既有讀取契約。每日操作只檢查本 App session。
+
+採用共用資料服務時，安裝已交付的 `@jenfu/local-data-service` 套件，並設定 `GREASE_TRAP_DATA_BINDING` 為 binding JSON 的絕對路徑。自訂安裝位置可設 `GREASE_TRAP_DATA_CLI`，指向本機已安裝的 `cli.mjs`。啟動器會登記工作樹、模式與 origin 的需求，核對回傳 host／port 後才就緒，停止時釋放自己的 lease。可用 Ctrl+C 停止，Node supervisor 可傳 IPC `shutdown`。每次啟動使用自己產生的暫存建置目錄，結束後刪除。
+
+隔離驗證可用 `APP_ORIGIN` 改成其他 loopback 埠。兩模式使用依模式與埠命名的 host-only cookie，服務端再核對 session_mode。成功案件寫入會在同一交易記錄 `case_activity`，保留操作者、來源、issuer 及案件版次，既有案件原欄位保留。舊 Firebase 入口仍為 `npm run dev:local`，兩個產品各用原來的案件庫。
+
 - Node.js 24 或更新版本
 - npm
 - Java 21 或更新版本：只有 Firestore Emulator、integration 與 E2E 需要

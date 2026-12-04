@@ -1,0 +1,25 @@
+{
+  "check": "normal local:host module with installed data-service package",
+  "database": "grease_local_dev038",
+  "ports": [
+    15772,
+    15773
+  ],
+  "pids": [
+    17204,
+    25448
+  ],
+  "results": [
+    "native login form, refresh and native logout PASS",
+    "two concurrent instances, stop either owner, remaining write, restart readback PASS"
+  ],
+  "simultaneousDemands": 2,
+  "dataService": {
+    "version": 1,
+    "mode": "external",
+    "host": "127.0.0.1",
+    "port": 55479,
+    "managed": false,
+    "demands": []
+  }
+}

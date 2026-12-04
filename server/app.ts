@@ -15,17 +15,20 @@ import {
   exchangeCode,
   matchCallback,
   readCookie,
-  sessionCookie,
-  transactionCookie,
+  cookieNames,
+  safeReturn,
   type SsoConfig,
 } from "./auth/sso";
 import {
   createSession,
   endSession,
+  localLogin,
   httpError,
   sessionActor,
   transaction,
 } from "./auth/session";
+
+import { localLoginPage } from "./auth/local-login";
 
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -37,18 +40,22 @@ const mime: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
 };
-async function bodyOf(req: IncomingMessage) {
-  if (req.headers["content-type"]?.split(";")[0] !== "application/json")
-    throw httpError(415, "需要 JSON 格式。");
+async function readBody(req: IncomingMessage, limit: number) {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > 1024 * 1024) throw httpError(413, "請求超過大小限制。");
+    if (bytes > limit) throw httpError(413, "請求超過大小限制。");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function bodyOf(req: IncomingMessage) {
+  if (req.headers["content-type"]?.split(";")[0] !== "application/json")
+    throw httpError(415, "需要 JSON 格式。");
+  const raw = await readBody(req, 1024 * 1024);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(raw);
   } catch {
     throw httpError(400, "無法解析請求。");
   }
@@ -66,31 +73,77 @@ export function createApp(
   config: SsoConfig,
   staticDir: string,
   exchange = exchangeCode,
+  ready = () => true,
 ) {
   const root = resolve(staticDir);
   return createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Referrer-Policy", "same-origin");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     try {
+      if (!ready()) throw httpError(503, "正在連接本機案件庫。");
       const url = new URL(req.url ?? "/", config.appOrigin);
       if (url.origin !== config.appOrigin)
         throw httpError(400, "無效的目的地。");
+      if (config.local && req.headers.host !== url.host)
+        throw httpError(400, "本機入口與啟動設定不符。");
       const path = url.pathname;
       const method = req.method ?? "";
+      res.setHeader("X-Grease-Login-Mode", config.local?.mode ?? "integrated");
       if (
         !["GET", "HEAD"].includes(method) &&
         req.headers.origin !== config.appOrigin
       )
         throw httpError(403, "請由本系統送出操作。");
+      const mode = config.local?.mode ?? "integrated";
+      const { session: sessionCookie, transaction: transactionCookie } =
+        cookieNames(config);
       const token = readCookie(req.headers.cookie, sessionCookie);
-      if (path === "/api/auth/jenfu-sso/start" && method === "GET") {
+      if (mode === "standalone" && path === "/login" && method === "GET") {
+        const page = await localLoginPage(
+          pool,
+          url.searchParams.get("returnTo"),
+        );
+        res.writeHead(200, { "Content-Type": mime[".html"] });
+        return res.end(page);
+      }
+      if (
+        mode === "standalone" &&
+        path === "/api/auth/local/login" &&
+        method === "POST"
+      ) {
+        if (
+          req.headers["content-type"]?.split(";")[0] !==
+          "application/x-www-form-urlencoded"
+        )
+          throw httpError(415, "需要登入表單。");
+        const form = new URLSearchParams(await readBody(req, 2048));
+        if (
+          form.getAll("person").length !== 1 ||
+          [...form.keys()].some((key) => !["person", "returnTo"].includes(key))
+        )
+          throw httpError(400, "無效的登入表單。");
+        if (token) await transaction(pool, (db) => endSession(db, token, mode));
+        const session = await transaction(pool, (db) =>
+          localLogin(db, form.get("person")!, ""),
+        );
+        res.setHeader(
+          "Set-Cookie",
+          cookie(sessionCookie, session.value, session.seconds),
+        );
+        return redirect(res, safeReturn(form.get("returnTo")));
+      }
+      if (
+        mode === "integrated" &&
+        path === "/api/auth/jenfu-sso/start" &&
+        method === "GET"
+      ) {
         const next = beginLogin(config, url.searchParams.get("returnTo"));
         res.setHeader("Set-Cookie", next.cookie);
         return redirect(res, next.target);
       }
-      if (path === callbackPath && method === "GET") {
+      if (mode === "integrated" && path === callbackPath && method === "GET") {
         const tx = matchCallback(
           config,
           readCookie(req.headers.cookie, transactionCookie),
@@ -129,7 +182,7 @@ export function createApp(
         );
       }
       if (path === "/api/auth/logout" && method === "POST") {
-        await transaction(pool, (db) => endSession(db, token));
+        await transaction(pool, (db) => endSession(db, token, mode));
         res.setHeader("Set-Cookie", [
           cookie(sessionCookie, "", 0),
           cookie(transactionCookie, "", 0),
@@ -137,15 +190,15 @@ export function createApp(
         return redirect(res, "/");
       }
       if (path === "/api/auth/session" && method === "GET") {
+        res.setHeader("X-Grease-Login-Mode", mode);
         return json(res, 200, {
-          actor: await transaction(pool, (db) => sessionActor(db, token)),
+          actor: await transaction(pool, (db) => sessionActor(db, token, mode)),
         });
       }
       if (/^\/api\/cases(?:\/|$)/.test(path)) {
         const body = method === "GET" ? undefined : await bodyOf(req);
         const value = await transaction(pool, async (client) => {
-          const actor = await sessionActor(client, token);
-          // DEV-038 grants one shared set of operations to each admitted session.
+          const actor = await sessionActor(client, token, mode);
           return routeCaseRequest({
             client,
             actor,
@@ -153,9 +206,14 @@ export function createApp(
             pathname: path,
             searchParams: url.searchParams,
             body,
-            requirePermission(operation) {
-              if (!["read", "write", "delete"].includes(operation))
-                throw httpError(403, "此操作未獲授權。");
+            async requirePermission(operation) {
+              if (!actor.caseAccess)
+                throw httpError(403, "需要油脂截留器應用資格。");
+              if (operation !== "read")
+                await client.query(
+                  "SELECT set_config('grease.actor',$1,true),set_config('grease.source',$2,true),set_config('grease.issuer',$3,true)",
+                  [actor.id, actor.source, actor.issuer ?? ""],
+                );
             },
           });
         });

@@ -15,7 +15,7 @@
 | 使用者決策 | 系統行為 |
 | --- | --- |
 | 同時使用兩套前後端 | 舊網址照常開啟 Firebase 版。Platform 的「其他」只開啟獨立 Cloud Run 新版。兩個環境的前端各自建置，案件資料彼此獨立，舊 ID、書籤、歷史報告繼續由原系統提供。 |
-| 新版採單一應用資格 | 由 OrgMaster 經既有管理身分明示授予。有效者共享新版案件，均可查閱、編輯、出報告及永久刪除。沒有應用資格的員工與管理者均無業務權限。 |
+| 新版採單一應用資格 | 由 OrgMaster 經既有管理身分明示授予。有效使用者與精確指派本 App 的 application_system_admin 均共享新版案件，具備全部查閱、編輯、出報告及永久刪除能力。本 App 管理員的完整能力適用正式與本機模式。一般無資格者、其他 App 管理員與僅有平台超管資格者均須取得本 App 的有效任用。 |
 | 授權建置與發布 | 在既有 Platform 正式／非正式專案與費用帳戶內，建置此應用自己的 Cloud Run、服務身分、schema／角色與最小必要 IAM／Secret。OrgMaster 的資格與撤權開發及必要發布已納入。實際人員授權由業主管理流程處理。 |
 
 Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parallel-platform-application.md)；舊版技術契約見 [ADR-009](../decisions/ADR-009-static-firebase-spark-spa.md)。本次正式目標為兩套入口可同時操作。後續切換、資料匯入、雙寫或刪除舊資源各需另有決定。
@@ -32,6 +32,32 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 後端建立每個工作階段時只解析一次有效權限，綁定 Principal、授權版本與操作範圍。一般讀寫逐次檢查本地 session、案件範圍與狀態，上游授權查詢為零。中央要改權時，先使受影響舊 session 失效並阻擋舊版權限提交，取得消費端完成證據後才發布；確認應用已讀到新版本才恢復登入。發布結果不明時，僅暫停受影響帳號與應用。正式上線前，各 owner 依既有契約驗證容量、環境隔離、備份還原與回復。[Platform 接入規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/AGENTS.md) · [共用架構與環境基線](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/jenfu-system-architecture-rules.md) · [DEV-015 授權契約](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#platform-app-authorization-onboarding)
 
 ## 開發交接
+
+整合驗收工具由本 App 的 `scripts/dev021-bind-observer-trace.mjs` 將 task-only preload 綁至既有私有整合環境檔。12070 的啟停由 Platform controller 管理，冷啟後以實際 listener／worker PID 核對 preload hash。`scripts/dev021-grease-coverage.mjs` 只讀取產品來源、實際油脂 helper／trigger／relation 的 hash與參照資訊；若有未覆蓋 helper、動態SQL或其他上游transport，須先補齊覆蓋。driver零值只能支持其攔截範圍，一般業務上游零查詢需同時具備呼叫圖、DB helper覆蓋、同來源正向控制與worker hook-ready。trace只記錄counts／hash／函式分類、PID及HTTP狀態，保留參數與認證材料的私密性。
+
+中央用 Node `fork` 加 IPC 啟動 `scripts/dev021-grease-observer.mjs`，cwd 為本工作樹，預設私有根目錄為 output/local-data/dev021-combination。ready 僅讀狀態；中央窗口就緒後以 arm 提供 applicationId=grease-trap、ready=true、windowId、targetIdentityId、targetPrincipalId、targetEmployeeId、實際 workerPids，管理員案例加 requireAdmin=true。arm 會讀真 OrgMaster v2 並核對精確管理員定義。login 支援 Portal目錄與歷史書籤，read／save／browser驗原生案件與報告；standalone／standaloneSave／standaloneLogout驗兩模式資料與身分；negative需中央指定Principal／Employee並先讀回無本App有效資格。stageOldLogin在原生code有效期內準備舊交接，中央沿原native命令撤權後用rejected、oldLoginRejected驗舊session及舊交接拒絕，再以authority／login／save確認正常恢復。observer不寫中央任用，中央的CAS、prepare／publish／restore及receipt由其原owner負責。finish核對受測來源hash並關閉IPC；每次結果按runId保留，失敗證據可回查。
+
+中央合成 HTTP 案例以 `GREASE_OBSERVER_NEW_CASE=true` 啟動上述 observer，不載入或改寫舊 `central-standalone.json`。主控先指定中央測試 identity／Principal／Employee，由 Org 唯一 writer 正常 grant 並讀回有效版本，才送 `ready → arm → login → create → save → revision → save → read`。`create` 透過受保護 API 建立本輪唯一案件，先保存意圖及唯一 title，再保存成功 ID；回應未知不得重送，須先依 title 做正常讀回。`revision` 只封存本次新建案件，核對歷史版次、原報告 snapshot hash 及歷史報告。兩模式接著可用 `standalone → standaloneSave → read → standaloneLogout` 核對同案資料與獨立身分。所有合成登入結果明標 `central-test-http`，不能替代真人 Google 證據。
+
+若工具檢查範圍需分段，可結束已完成的 observer 後，以 `GREASE_CASE_FIXTURE_FILE=observer-created-case-<runId>.json` 載入其成功建案收據；不要啟用新案件模式，也不要覆寫舊 fixture。新 observer 仍須重新核對 arm／正常登入並保留自己的來源 hash。`rejected` 對同一舊 session 分別驗 session、案件 GET 與有效 CAS 計算命令均為 401；恢復前後的舊交接須各用獨立 slot，不以重用已消費 code 的拒絕替代。
+
+兩個 slot 還必須使用各自正常建立的中央合成 Portal session。中央 ledger 對 `(sessionId,clientId)` 只保留最新 code；只分開 PKCE jar、共用來源 session 會使第一份 code 在撤權前已被第二份取代。`stageOldLogin` 因此在記憶體內隔離 Portal cookie jar，正常測試登入並核對同一 Principal，檢查兩份來源 session cookie 不重複後才啟動原生 PKCE；不輸出來源 cookie 或 code。舊工具的 HTTP 拒絕觀察保留，但第一份 code 的撤權因果判定必須補驗，不能以來源覆蓋或恢復後的另一份拒絕代替。
+
+補驗時可輸出單向 `codeDigest` 作 owner 對帳，原始 code／cookie 仍只在 observer 記憶體。Platform owner 在兩份交接暫存後，以既有 ledger 的唯讀介面回傳這兩個 digest 的 active 狀態、精確 expiresAt 及來源 session 互異的去識別證明；不得用會消耗 code 的交換作存活正控制。正常交換正控制使用第三個獨立合成 context，放在一般業務計數窗外。確認兩份均未被 supersede／使用且未到期，再觸發 Org 正常撤回；callback 拒絕時間須逐份與原 expiresAt 對照。
+
+2026-12-04 最小因果補驗已在 `5239edb6` 完成：兩個獨立 source session 的 code 於撤回前均經真 ledger／來源 session 唯讀證明 active、未消耗及未撤銷；正常 Org 撤回／恢復兩次皆 ACK、pending0。撤回後第一份及恢復後第二份的實際交換回應皆400，與精確 expiresAt 比對仍餘44.994及33.012秒；舊 session／案件 GET／有效 CAS 寫入前後皆401。恢復後新登入沿原案件讀／保存181／讀成功，保留歷史，正常登出401，observer 17項全部通過並 exit0。來源及 DB coverage hash 未變。私有收據位於 output/local-data/dev021-combination/synthetic-r2-causality-completed-20261204.json，連結 Platform ledger proof、Org completed及observer來源。曾在非同步新登入／保存結果落盤前檢查完成訊號而失敗，首敗保留；讀回成功後只重新檢查並提交完成訊號，未重送業務命令。原同 source session 的因果失敗亦保留。
+
+證據範圍：上述撤權因果為中央合成 HTTP，不能稱真人 Google 撤權；真人 Google 的正常登入、建案、計算存版、歷史報告與登出後書籤登入返回由 Platform UI 證據另行支持。一般業務上游零查詢由實際 worker driver／HTTP計數、同來源登入正控制及完整 DB 呼叫圖共同支持：四個本 App helper 的實際函式 body 對應 migration／local來源，三個自訂 trigger，七張 ordinary table，無RLS／policy／view／rewrite／foreign table／跨schema FK／dynamic SQL／巢狀上游參照；前後 hash 一致。追加的 PG runtime 函式統計窗仍為 NOT_MEASURED，不冒稱已量測。OS PDF另存 NOT_VERIFIED，原 DEV-021 必需報告讀回已由保存 snapshot 與書籤返回證據涵蓋，不另加列印存檔 gate。兩模式既有共資料與隔離拒絕證據按未變產品來源重用；舊 Firebase入口及使用者保留庫未變。
+
+撤權窗口由主控串接，observer 不送任用：先完成 Org revoke preview／CAS，再以 `stageOldLogin` 的不同 `slot`（例如 `after-revoke`、`after-restore`）各留一份獨立舊交接。Org 正常提交並讀回 native hook／publication 收據後，送 `rejected` 及 `oldLoginRejected(slot=after-revoke)`；Org 以新 CAS 正常恢復後，先送 `oldLoginRejected(slot=after-restore)`，再 `authority → login → save → read → logout → finish`。兩份舊交接均須在 50 秒內開始拒絕探測、55 秒內取得實際交換回應；逾時或 provider／network 失敗不能算撤權通過。一般業務零上游的量測窗口必須隔開 grant／login／authority probe／正控制與其他 caller；driver 計數搭配來源與 DB helper 覆蓋，若追加 PG function 統計，由 PG owner 控制既有設定、精確函式 before／after 及正控制，不改 runtime 權限。真人 Edge 登入／報告已取得的證據與後端合成案例分開引用；預設 PDF 為瀏覽器列印，實際另存另驗。
+
+2026-12-03 管理員全權更新採既有 `orgmaster_contract.read_grease_trap_grant_v1(principalId,employeeId)`。正式 App 後端核對 Principal、Employee、assignmentVersion 與有效期間後，將資格快照綁到原生 session，所有案件操作沿同一 server guard。OrgMaster 負責將精確本 App 的有效管理員任用（含權威 catalog／definition 綁定）納入此投影及原生撤權流程；本 App 只消費原有四欄回傳，無另一份角色 catalog／definition hash。有效的一般使用者與本 App 管理員均可操作本產品全部案件 API。主控需以實際 owner 候選證明精確 App、任用失效與版本切換。管理員操作仍受案件版次、計算前提、不可變歷史及交易檢查約束。
+
+單機使用同一 session 快照與 guard，身分及任用由 `grease_trap_core.local_people` 提供，`administrator_application_id='grease-trap'` 明示本 App 管理員，完整能力由後端推導。前向遷移 `db/local/002_app_administrator.sql` 由既有 ledger 追蹤，為既有管理員補上該任用並撤銷受影響舊 session。後續任用異動保留於本機資料庫。測試涵蓋兩模式每個案件端點的允許與拒絕、管理員撤權、人物切換及衝突；上游有效資格為 fixture 的測試證據與實際 OrgMaster 聯測分別記錄。
+
+2026-12-03 已讀回 OrgMaster 候選 `db/migrations/082_dev070_application_admin_full_compatibility.sql`。權威定義為 `grease-trap.administration.2026-12-03.v1`，profile 為 `grease-trap-full-application-administration`，canonical SHA-256 為 `e3794ad997e3aef8497f9ae77c3f1d48d389dc4bd25ec54e8f054e44b736d785`。082 將通過精確中央定義驗證的 generic App 管理員與原 qualification administrator 合併至 `v_grease_trap_effective_roles_v2`，沿原有效資格 view 提供 v1 的 principal_id、employee_id、assignment_version、valid_until。consumer 在建 session 時核對此四欄與交接版本，平常案件操作使用本地快照。新增的 `read_grease_trap_grant_v2` 供讀回 application_admin 與定義綁定，既有 consumer 使用 v1。082 的撤權快照納入 administrator 狀態，保留與 App 的 Principal 交易鎖。
+
+此核對為 owning source 的靜態契約查核。正式 consumer 全操作證據來自真 App／PG 與代用 v1 有效資格，尚待主控將實際 082、具名中央任用、Portal 交接及 consumer 組合驗證。本機管理員全操作證據來自本 App 的 local_people 精確 App 任用及正常 1071 登入，該任用由本機資料庫管理。來源與中央 catalog 分別記錄，實際部署狀態以各 owner 的發布紀錄為準。
 
 | 修改內容 | 工程入口與行為 |
 | --- | --- |

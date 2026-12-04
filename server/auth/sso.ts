@@ -45,12 +45,43 @@ const assertion = z
     sourceSessionExpiresAt: date,
   })
   .strict();
-export type Handoff = z.infer<typeof assertion>;
+const localAssertion = z.strictObject({
+  contractVersion: z.literal("jenfu.local-host-handoff.v1"),
+  issuer: z.string(),
+  audience: z.literal(clientId),
+  source: z.literal("central-test"),
+  identity: assertion.shape.identity,
+  mappingRevision: z.string().regex(/^[1-9][0-9]*$/),
+  authState: assertion.shape.authState,
+  authenticatedAt: date,
+  issuedAt: date,
+  expiresAt: date,
+  sourceSessionExpiresAt: date,
+  authorization: assertion.shape.authorization,
+});
+export type Handoff =
+  | z.infer<typeof assertion>
+  | z.infer<typeof localAssertion>;
 export interface SsoConfig {
   appOrigin: string;
   platformOrigin: string;
   identityIssuer: string;
   cookieKey: string;
+  local?: {
+    mode: "standalone" | "integrated";
+    serviceToken?: string;
+    testIdentityIssuer?: string;
+  };
+}
+export function cookieNames(config: SsoConfig) {
+  if (!config.local)
+    return { session: sessionCookie, transaction: transactionCookie };
+  const scope =
+    "grease_" + config.local.mode + "_" + new URL(config.appOrigin).port;
+  return {
+    session: "__Host-" + scope + "_session",
+    transaction: "__Host-" + scope + "_tx",
+  };
 }
 export const digest = (value: string) =>
   createHash("sha256").update(value).digest("base64url");
@@ -110,7 +141,7 @@ export function beginLogin(
   return {
     target: target.href,
     cookie: cookie(
-      transactionCookie,
+      cookieNames(config).transaction,
       payload + "." + mac(config, payload),
       300,
     ),
@@ -155,13 +186,28 @@ export function validateHandoff(
   input: unknown,
   now = Date.now(),
 ) {
-  const result = assertion.parse(input);
-  const authenticated = Date.parse(result.authentication.authenticatedAt);
+  const local =
+    typeof input === "object" &&
+    input !== null &&
+    "contractVersion" in input &&
+    input.contractVersion === "jenfu.local-host-handoff.v1";
+  if (
+    local &&
+    (config.local?.mode !== "integrated" || !config.local.testIdentityIssuer)
+  )
+    throw new Error("Local handoff disabled");
+  const result = local ? localAssertion.parse(input) : assertion.parse(input);
+  const authenticated = Date.parse(
+    "authenticatedAt" in result
+      ? result.authenticatedAt
+      : result.authentication.authenticatedAt,
+  );
   const issued = Date.parse(result.issuedAt);
   const expiry = Date.parse(result.expiresAt);
   if (
     result.issuer !== config.platformOrigin + "/api/sso" ||
-    result.identity.identityIssuer !== config.identityIssuer ||
+    result.identity.identityIssuer !==
+      (local ? config.local?.testIdentityIssuer : config.identityIssuer) ||
     issued > now + 60000 ||
     authenticated > Math.min(issued, now) + 60000 ||
     expiry <= now ||
@@ -175,12 +221,7 @@ export function validateHandoff(
   }
   return result;
 }
-export async function exchangeCode(
-  config: SsoConfig,
-  code: string,
-  verifier: string,
-) {
-  if (!stateShape.test(code)) throw new Error("Invalid code");
+async function cloudServiceToken(config: SsoConfig) {
   const metadata = new URL(
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity",
   );
@@ -193,9 +234,22 @@ export async function exchangeCode(
   });
   if (!token.ok || token.headers.get("Metadata-Flavor") !== "Google")
     throw new Error("Service identity unavailable");
+  return token.text();
+}
+export async function exchangeCode(
+  config: SsoConfig,
+  code: string,
+  verifier: string,
+) {
+  if (!stateShape.test(code)) throw new Error("Invalid code");
+  const serviceToken = config.local
+    ? config.local.serviceToken
+    : await cloudServiceToken(config);
+  if (!serviceToken || config.local?.mode === "standalone")
+    throw new Error("Service identity unavailable");
   const response = await fetch(config.platformOrigin + "/api/sso/token", {
     method: "POST",
-    headers: { "X-Jenfu-Service-Identity": "Bearer " + (await token.text()) },
+    headers: { "X-Jenfu-Service-Identity": "Bearer " + serviceToken },
     body: new URLSearchParams({
       grant_type: "authorization_code",
       code,

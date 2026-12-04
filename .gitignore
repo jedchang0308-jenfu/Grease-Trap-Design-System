@@ -19,6 +19,7 @@ tmp/
 public/report-fonts/
 .env
 .env.local
+.grease-local.env
 .env.*.local
 !.env.example
 *.log
