@@ -1,6 +1,7 @@
 import { connectDatabase } from "./db";
 import { applyMigrations } from "./migrate";
 import { createApp } from "./app";
+import { inspectRelease } from "./inspect";
 function required(key: string) {
   const value = process.env[key];
   if (!value) throw new Error("Missing " + key);
@@ -42,4 +43,19 @@ async function serve() {
 if (process.argv.length === 2) await serve();
 else if (process.argv.length === 3 && process.argv[2] === "migrate")
   await applyMigrations();
-else throw new Error("Unknown operation");
+else if (process.argv.length === 3 && process.argv[2] === "inspect") {
+  try {
+    await inspectRelease();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    console.error(
+      JSON.stringify({
+        status: "FAILED",
+        code: /^GREASE_INSPECT_[A-Z_]+$/.test(message)
+          ? message
+          : "GREASE_INSPECT_FAILED",
+      }),
+    );
+    process.exitCode = 1;
+  }
+} else throw new Error("Unknown operation");

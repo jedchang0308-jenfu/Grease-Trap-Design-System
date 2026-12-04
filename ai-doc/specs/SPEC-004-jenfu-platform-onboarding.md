@@ -68,6 +68,10 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 
 **第一次發布順序。** Platform 先執行 foundation 016，建立角色與兩個 schema。本應用再用專屬 job 套用 001／002，建立案件、歷史、工作階段及撤權函式。Platform 027 接上 Principal 狀態與全域登出，接著由 OrgMaster 076 發布資格。確認實際 Cloud Run 網址及上述契約後，Platform 才啟用「其他」的入口。各步驟以該專案的發布紀錄及資料庫讀回核對。
 
+**既有正式環境的唯讀前置。** 正常 App 映像追加單一 `inspect` 命令，與服務／`migrate` 分開；不接受任意 SQL、資料庫 URL 或其他目的地。僅在 `GREASE_TRAP_ENVIRONMENT=prod`、既有 `CLOUD_RUN_JOB=grease-trap-prod-migrate` 且非服務程序時開放。連線沿原 Cloud SQL private IAM connector，固定 `jenfu-platform-prod:asia-east1:jenfu-platform-prod-pg / jenfu_prod`、既有 migrator 登入／角色。交易以 `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` 開始，核對資料庫、session_user、current_user、PG17、transaction_read_only；只讀 ledger checksum／prefix、版本化函式存在與 ACL、003 schema metadata，以 ROLLBACK 結束。輸出沒有案件、人員、session 或認證材料；PASS 可含 pending003，不表示已遷移或獲得容量／發布許可。
+
+目前現役舊映像沒有此命令。先經正常 follow-up PR／CI 與 immutable artifact 來源驗證，待既有 release stage 合法更新 job 映像後，才可對同一 job 以 execution args `inspect` 讀前置、以 `migrate` 遷移，再以 `inspect` 核 ledger。不能把只支援 migrate 的舊 job 當唯讀工具，也不能先手改 job 或另借其他 owner 的 probe。正式 runtime／SQL／traffic 階段須等主控整體 QA 閉合與容量 admission；可安全停止的 source／artifact build 階段與正式啟用分開記錄。
+
 **回復與案件保全。** 首次啟用若遇到登入或資格故障，先由 Platform 停用入口，再限制新版服務的直接存取。有已驗證的前一版時，可回復該版流量。保留新版 schema、遷移紀錄與案件，修正後重開入口。使用者仍可從原 Firebase 網址處理舊案。還原演練在隔離資料庫核對案件主檔、歷史快照、遷移 checksum 與角色權限。
 
 ### 正式發布的連線容量
