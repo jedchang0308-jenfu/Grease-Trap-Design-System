@@ -18,7 +18,13 @@ const newCaseMode = process.env.GREASE_OBSERVER_NEW_CASE === "true";
 let fixture = newCaseMode
   ? { normalPaths: {} }
   : JSON.parse(
-      await readFile(resolve(root, "central-standalone.json"), "utf8"),
+      await readFile(
+        resolve(
+          root,
+          process.env.GREASE_CASE_FIXTURE_FILE ?? "central-standalone.json",
+        ),
+        "utf8",
+      ),
     );
 let casePath = fixture.caseGroupId ? "/api/cases/" + fixture.caseGroupId : null;
 let creationAttempted = false;
@@ -777,14 +783,17 @@ const handlers = {
     );
     const before = await counts();
     const session = await request(app + "/api/auth/session");
+    const read = await request(app + casePath);
     const write = await request(app + casePath + "/calculate", {
       method: "POST",
       body: calculation(lastRow, message.people ?? 999),
     });
     assert.equal(session.status, 401);
+    assert.equal(read.status, 401);
     assert.equal(write.status, 401);
     return {
       sessionStatus: session.status,
+      readStatus: read.status,
       writeStatus: write.status,
       heldCaseVersion: lastRow.version,
       counts: difference(await counts(), before),
