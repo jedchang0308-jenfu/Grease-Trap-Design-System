@@ -1,5 +1,7 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
+- **2026-12-07 DEV-038 舊日常 JSON 相容匯入**：正常 local:import-json 預設dryrun／明確apply綁來源SHA；local003前向兼容舊號、不改001。完整raw/provenance與schema1.0簽發快照/原hash保留，readonly preview不冒原PDF或export時間。真來源33cases/9reports唯讀驗證與22focused、disposable native3項已PASS；daily dryrun33/9寫入0，實際apply與UI讀回尚待候選CI/主控順序，未當完成。
+
 - **2026-12-07 DEV-038 日常既存 schema 採納**：新增 local:prepare -- --adopt-existing，僅本機且需原 SQL/source hash與disposable PG catalog基準完全相符，才記 adopted-existing/ADOPT_EXISTING 後續走原 forward migration。保留原資料，正式流程拒絕此選項；focused unit/native各3項、typecheck/lint已通過，PR/CI待核。
 
 - **2026-12-07 DEV-021 啟動模式對齊**：`dev:local -- solo|joint` 轉接既有 local:host；無參數保留舊入口。CLI 聚焦驗證用 `npm run verify:dev-local`，未啟動 runtime／DB 或發布；操作與私人設定見 README 的 DEV-021 段落。

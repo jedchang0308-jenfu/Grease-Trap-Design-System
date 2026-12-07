@@ -1004,7 +1004,7 @@ export function renderReportHtml(
     ? `<p>報告編號：${escapeHtml(reportNumber)}</p><p>版次：${escapeHtml(versionLabel)}</p>`
     : `<p>文件狀態：草稿</p>`;
   const provenanceMarkup = legacyIssued
-    ? `<div class="banner warning historical-provenance"><strong>舊系統已簽發紀錄，僅供查閱</strong><br>本文件依原始快照套用目前版型重新呈現，不是當時的原始 PDF。<br>原簽發時間：${escapeHtml(options.legacyIssuedAt)}；原簽發者：${escapeHtml(snapshot.schemaVersion === "1.0" ? snapshot.actors.issuedBy : options.legacyIssuedBy)}（${escapeHtml(options.legacyIssuedBy)}）${snapshot.schemaVersion === "1.0" ? `<br>原快照限制說明：${escapeHtml(snapshot.limitation)}` : ""}</div>`
+    ? `<div class="banner warning historical-provenance"><strong>舊系統已簽發紀錄，僅供查閱</strong><br>依歷史報告快照產生的預覽。<br>原簽發時間：${escapeHtml(options.legacyIssuedAt)}；原簽發者：${escapeHtml(snapshot.schemaVersion === "1.0" ? snapshot.actors.issuedBy : options.legacyIssuedBy)}（${escapeHtml(options.legacyIssuedBy)}）${snapshot.schemaVersion === "1.0" ? `<br>原快照限制說明：${escapeHtml(snapshot.limitation)}` : ""}</div>`
     : regeneratedHistory
       ? `<div class="banner warning historical-provenance"><strong>歷史版本重新產生</strong><br>本文件使用保存的歷史資料套用目前版型重新產生，不是當時的原始 PDF。</div>`
       : "";

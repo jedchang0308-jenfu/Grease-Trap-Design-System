@@ -56,6 +56,11 @@ export async function applyMigrations(
           "local/002_app_administrator.sql",
           "db/local/002_app_administrator.sql",
         );
+        await applyFile(
+          client,
+          "local/003_legacy_case_number_compatibility.sql",
+          "db/local/003_legacy_case_number_compatibility.sql",
+        );
       }
     });
   } finally {

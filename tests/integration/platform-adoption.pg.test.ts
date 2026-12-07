@@ -130,6 +130,10 @@ describe.skipIf(!url)(
         { name: "002_platform_sessions.sql", origin: "adopted-existing" },
         { name: "003_session_scope_audit.sql", origin: "executed" },
         { name: "local/002_app_administrator.sql", origin: "executed" },
+        {
+          name: "local/003_legacy_case_number_compatibility.sql",
+          origin: "executed",
+        },
       ]);
       expect(
         (

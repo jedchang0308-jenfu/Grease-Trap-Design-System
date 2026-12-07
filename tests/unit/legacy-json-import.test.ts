@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   prepareLegacyJsonImport,
   applyLegacyJsonImport,
+  legacyImportTargetAllowed,
 } from "../../server/legacy-json-import";
 import {
   decodeCase,
@@ -218,7 +219,7 @@ describe("legacy JSON preservation import", () => {
     expect(preview.html).toContain(
       original.reports[0].snapshot.actors.issuedBy,
     );
-    expect(preview.html).toContain("不是當時的原始 PDF");
+    expect(preview.html).toContain("依歷史報告快照產生的預覽");
     expect(preview).not.toHaveProperty("exportedAt");
     expect(preview.exported).toBe(false);
   });
@@ -329,4 +330,53 @@ describe("legacy JSON preservation import", () => {
     ).rejects.toThrow("PLAN_CHANGED");
     expect(client.statements).toEqual([]);
   });
+});
+
+it("limits Docker PG qualification to the exact disposable CI service without weakening daily guards", () => {
+  const target = {
+    database: "jenfu_local_legacy_import_ci",
+    address: "172.17.0.2",
+    marker: "jenfu.local-principal-bootstrap.v1:fixture",
+    migrator: true,
+  };
+  const env = {
+    CI: "true",
+    GITHUB_ACTIONS: "true",
+    LEGACY_IMPORT_TEST_DATABASE_URL:
+      "postgresql://postgres@127.0.0.1:5432/jenfu_local_legacy_import_ci",
+  };
+  expect(legacyImportTargetAllowed(target, env)).toBe(true);
+  for (const changed of [
+    { CI: "false" },
+    { GITHUB_ACTIONS: "false" },
+    {
+      LEGACY_IMPORT_TEST_DATABASE_URL:
+        env.LEGACY_IMPORT_TEST_DATABASE_URL.replace(
+          "127.0.0.1",
+          "remote.example",
+        ),
+    },
+    {
+      LEGACY_IMPORT_TEST_DATABASE_URL:
+        env.LEGACY_IMPORT_TEST_DATABASE_URL.replace(":5432", ":51870"),
+    },
+  ])
+    expect(legacyImportTargetAllowed(target, { ...env, ...changed })).toBe(
+      false,
+    );
+  for (const changed of [
+    { database: "jenfu_prod" },
+    { database: "jenfu_local_shared_daily" },
+    { migrator: false },
+    { marker: null },
+  ])
+    expect(legacyImportTargetAllowed({ ...target, ...changed }, env)).toBe(
+      false,
+    );
+  expect(
+    legacyImportTargetAllowed(
+      { ...target, database: "jenfu_local_shared_daily", address: "127.0.0.1" },
+      {},
+    ),
+  ).toBe(true);
 });

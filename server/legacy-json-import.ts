@@ -323,6 +323,40 @@ export interface LegacyJsonImportResult {
 }
 
 /** Caller owns BEGIN/COMMIT. A savepoint rolls back this entire batch on any failure. */
+export function legacyImportTargetAllowed(
+  target: {
+    database: string;
+    address: string | null;
+    marker: string | null;
+    migrator: boolean;
+  },
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  let ciService = false;
+  if (
+    env.CI === "true" &&
+    env.GITHUB_ACTIONS === "true" &&
+    target.database === "jenfu_local_legacy_import_ci"
+  ) {
+    try {
+      const url = new URL(env.LEGACY_IMPORT_TEST_DATABASE_URL ?? "");
+      ciService =
+        url.hostname === "127.0.0.1" &&
+        url.port === "5432" &&
+        url.pathname === "/jenfu_local_legacy_import_ci" &&
+        url.username === "postgres";
+    } catch {
+      /* No CI qualification. */
+    }
+  }
+  return (
+    /^jenfu_local_[a-z0-9_]+$/.test(target.database) &&
+    (["127.0.0.1", "::1"].includes(target.address ?? "") || ciService) &&
+    target.marker?.startsWith("jenfu.local-principal-bootstrap.v1:") === true &&
+    target.migrator
+  );
+}
+
 export async function applyLegacyJsonImport(
   client: PoolClient,
   plan: LegacyJsonImportPlan,
@@ -350,14 +384,7 @@ export async function applyLegacyJsonImport(
       pg_has_role(SESSION_USER,'jenfu_grease_trap_migrator','MEMBER') AS migrator`,
     )
   ).rows[0];
-  if (
-    !target ||
-    !/^jenfu_local_[a-z0-9_]+$/.test(target.database) ||
-    !["127.0.0.1", "::1"].includes(target.address ?? "") ||
-    !target.marker?.startsWith("jenfu.local-principal-bootstrap.v1:") ||
-    !target.migrator
-  )
-    fail("TARGET_REJECTED");
+  if (!target || !legacyImportTargetAllowed(target)) fail("TARGET_REJECTED");
   const apply = options.apply === true;
   if (apply) await client.query("SAVEPOINT grease_legacy_json_import");
   try {
