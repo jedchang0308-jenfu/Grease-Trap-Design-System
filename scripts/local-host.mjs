@@ -6,13 +6,21 @@ import { build as bundle } from "esbuild";
 
 const flags = process.argv.slice(2);
 if (
-  flags.length > 1 ||
-  flags.some((flag) => !["--integrated", "--prepare"].includes(flag))
+  new Set(flags).size !== flags.length ||
+  flags.some(
+    (flag) => !["--integrated", "--prepare", "--adopt-existing"].includes(flag),
+  ) ||
+  (flags.includes("--integrated") && flags.length !== 1) ||
+  (flags.includes("--adopt-existing") && !flags.includes("--prepare"))
 )
   throw new Error(
-    "使用 local:host、local:host -- --integrated 或 local:prepare。",
+    "使用 local:host、local:host -- --integrated、local:prepare [-- --adopt-existing]。",
   );
-const target = flags[0]?.slice(2) ?? "standalone";
+const target = flags.includes("--prepare")
+  ? "prepare"
+  : flags.includes("--integrated")
+    ? "integrated"
+    : "standalone";
 if (!process.env.DATABASE_URL)
   throw new Error(
     "尚未設定本機案件庫。請先在 .grease-local.env 設定 DATABASE_URL，再執行 npm run local:prepare。",
@@ -38,7 +46,9 @@ try {
     await viteBuild({ mode: "platform", build: { outDir: ui } });
   }
   const { runLocal } = await import(pathToFileURL(server).href);
-  await runLocal(target, ui);
+  await runLocal(target, ui, {
+    adoptExisting: flags.includes("--adopt-existing"),
+  });
 } finally {
   await rm(output, { recursive: true, force: true });
 }

@@ -80,7 +80,11 @@ async function acquire(mode: string, db: URL) {
   return release;
 }
 
-export async function runLocal(operation: string, staticRoot: string) {
+export async function runLocal(
+  operation: string,
+  staticRoot: string,
+  options: { adoptExisting?: boolean } = {},
+) {
   if (
     process.env.K_SERVICE ||
     process.env.CLOUD_RUN_JOB ||
@@ -99,7 +103,7 @@ export async function runLocal(operation: string, staticRoot: string) {
       } finally {
         await owner.end();
       }
-      await applyMigrations();
+      await applyMigrations(options);
     } finally {
       await release();
     }
