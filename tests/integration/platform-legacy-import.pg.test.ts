@@ -84,9 +84,16 @@ describe.skipIf(!databaseUrl)(
           "SELECT current_database() database,host(inet_server_addr()) address,SESSION_USER owner",
         )
       ).rows[0];
+      // GitHub's published loopback port reaches the disposable Docker service.
+      const ciService =
+        process.env.CI === "true" &&
+        process.env.GITHUB_ACTIONS === "true" &&
+        facts.database === "jenfu_local_legacy_import_ci" &&
+        databaseUrl ===
+          "postgresql://postgres@127.0.0.1:5432/jenfu_local_legacy_import_ci";
       if (
         !/^jenfu_local_legacy_import_[a-z0-9_]+$/.test(facts.database) ||
-        !["127.0.0.1", "::1"].includes(facts.address) ||
+        (!["127.0.0.1", "::1"].includes(facts.address) && !ciService) ||
         facts.owner !== "postgres"
       )
         throw Error(
