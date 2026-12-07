@@ -19,6 +19,7 @@ jobs:
       CASE_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/grease_cases_test
       SESSION_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/grease_session_test_ci
       INSPECT_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/jenfu_prod
+      LEGACY_IMPORT_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/jenfu_local_legacy_import_ci
       ADOPTION_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/grease_adoption_test
       PLATFORM_BROWSER_TEST: "true"
     steps:
@@ -29,6 +30,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify:dev-local
+      - run: npm run verify:local-import
       - run: npm run lint && npm run typecheck && npm run format:check
       - run: npm test
       - run: npm run build:platform
@@ -39,6 +41,8 @@ jobs:
           createdb grease_session_test_ci
           createdb jenfu_prod
           createdb grease_adoption_test
+          createdb jenfu_local_legacy_import_ci
           psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE ROLE jenfu_grease_trap_runtime; CREATE ROLE jenfu_orgmaster_migrator; CREATE ROLE jenfu_platform_migrator;"
           npx --no-install vitest run tests/integration/platform-cases.pg.test.ts tests/integration/platform-session.pg.test.ts tests/integration/platform-inspect.pg.test.ts
           npx --no-install vitest run tests/integration/platform-adoption.pg.test.ts
+          npx --no-install vitest run tests/integration/platform-legacy-import.pg.test.ts

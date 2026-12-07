@@ -956,13 +956,16 @@ export function renderReportHtml(
   documentKind: ReportDocumentKind = "DRAFT",
   options: {
     includeReferenceCalculations?: boolean;
-    provenance?: "REGENERATED_HISTORY";
+    provenance?: "REGENERATED_HISTORY" | "LEGACY_ISSUED";
+    legacyIssuedAt?: string;
+    legacyIssuedBy?: string;
   } = {},
 ): string {
   const isFormal = documentKind === "FORMAL";
   const includeReferenceCalculations =
     options.includeReferenceCalculations ?? false;
   const regeneratedHistory = options.provenance === "REGENERATED_HISTORY";
+  const legacyIssued = options.provenance === "LEGACY_ISSUED";
   const orderedRuns = [
     ...calculationTrackOrder.flatMap((track) =>
       snapshot.runs.filter((run) => run.track === track),
@@ -991,16 +994,20 @@ export function renderReportHtml(
   const reportTitleBase = isFormal
     ? "油脂截留器設計計算報告"
     : "油脂截留器設計計算報告草稿";
-  const reportTitle = regeneratedHistory
-    ? `${reportTitleBase}（歷史版本重新產生）`
-    : reportTitleBase;
+  const reportTitle = legacyIssued
+    ? `${reportTitleBase}（舊系統已簽發紀錄）`
+    : regeneratedHistory
+      ? `${reportTitleBase}（歷史版本重新產生）`
+      : reportTitleBase;
   const versionLabel = `版本 ${snapshot.case.revisionNo}`;
   const coverDocumentMeta = isFormal
     ? `<p>報告編號：${escapeHtml(reportNumber)}</p><p>版次：${escapeHtml(versionLabel)}</p>`
     : `<p>文件狀態：草稿</p>`;
-  const provenanceMarkup = regeneratedHistory
-    ? `<div class="banner warning historical-provenance"><strong>歷史版本重新產生</strong><br>本文件使用保存的歷史資料套用目前版型重新產生，不是當時的原始 PDF。</div>`
-    : "";
+  const provenanceMarkup = legacyIssued
+    ? `<div class="banner warning historical-provenance"><strong>舊系統已簽發紀錄，僅供查閱</strong><br>依歷史報告快照產生的預覽。<br>原簽發時間：${escapeHtml(options.legacyIssuedAt)}；原簽發者：${escapeHtml(snapshot.schemaVersion === "1.0" ? snapshot.actors.issuedBy : options.legacyIssuedBy)}（${escapeHtml(options.legacyIssuedBy)}）${snapshot.schemaVersion === "1.0" ? `<br>原快照限制說明：${escapeHtml(snapshot.limitation)}` : ""}</div>`
+    : regeneratedHistory
+      ? `<div class="banner warning historical-provenance"><strong>歷史版本重新產生</strong><br>本文件使用保存的歷史資料套用目前版型重新產生，不是當時的原始 PDF。</div>`
+      : "";
   const reportNumberHeader = isFormal
     ? `"報告編號：" ${cssString(reportNumber)}`
     : '"報告草稿"';

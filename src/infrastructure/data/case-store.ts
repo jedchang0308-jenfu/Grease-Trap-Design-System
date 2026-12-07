@@ -30,14 +30,33 @@ export interface PersistedOverride {
   createdAt: string;
 }
 
-export interface ReportDraft {
+interface ReportDraftBase {
   id: string;
   reportNumber: string;
   snapshotHash: string;
-  status: "DRAFT_EXPORTED" | "LEGACY_ISSUED";
   snapshot: ReportSnapshotData;
   createdBy: string;
-  exportedAt: string;
+}
+
+export type ReportDraft = ReportDraftBase &
+  (
+    | { status: "DRAFT_EXPORTED"; exportedAt: string }
+    | {
+        status: "LEGACY_ISSUED";
+        issuedAt: string;
+        issuedBy: string;
+        storagePath: string | null;
+        caseGroupId: string;
+        revisionNo: number;
+      }
+  );
+
+export interface LegacyCaseImportProvenance {
+  format: "grease-trap.legacy-json-import.v1";
+  sourceSha256: string;
+  sourceSavedAt: string;
+  rawCase: Record<string, unknown>;
+  sourceReports: Record<string, unknown>[];
 }
 
 export interface CaseRecord {
@@ -69,6 +88,7 @@ export interface CaseRecord {
   assessments: PersistedAssessment[];
   overrides: PersistedOverride[];
   report_draft: ReportDraft | null;
+  legacy_import?: LegacyCaseImportProvenance;
 }
 
 export interface CaseMutation<T> {
@@ -129,6 +149,7 @@ export const caseDocumentSchema = z
     assessmentsJson: z.string().max(60_000),
     overridesJson: z.string().max(60_000),
     reportDraftJson: z.string().max(360_000),
+    legacyImportJson: z.string().max(1_000_000).optional(),
   })
   .strict();
 
@@ -169,6 +190,9 @@ export function encodeCase(record: CaseRecord): CaseDocument {
     reportDraftJson: record.report_draft
       ? JSON.stringify(record.report_draft)
       : "",
+    ...(record.legacy_import
+      ? { legacyImportJson: JSON.stringify(record.legacy_import) }
+      : {}),
   });
 }
 
@@ -200,5 +224,13 @@ export function decodeCase(value: unknown): CaseRecord {
     assessments: parseJson(document.assessmentsJson, []),
     overrides: parseJson(document.overridesJson, []),
     report_draft: parseJson(document.reportDraftJson, null),
+    ...(document.legacyImportJson
+      ? {
+          legacy_import: parseJson<LegacyCaseImportProvenance | undefined>(
+            document.legacyImportJson,
+            undefined,
+          ),
+        }
+      : {}),
   };
 }

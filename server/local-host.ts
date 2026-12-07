@@ -24,7 +24,7 @@ function loopbackOrigin(raw: string) {
     throw new Error("本機入口需要完整的 loopback HTTP origin 與埠。");
   return url;
 }
-async function acquire(mode: string, db: URL) {
+export async function acquire(mode: string, db: URL) {
   const binding = process.env.GREASE_TRAP_DATA_BINDING;
   if (!binding) return async () => {}; // External administrator owns this database.
   if (!isAbsolute(binding))
