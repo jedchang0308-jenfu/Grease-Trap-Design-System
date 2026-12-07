@@ -2,7 +2,10 @@ import type { CaseContext } from "@/application/cases/service-context";
 import { platformRequest } from "@/infrastructure/data/platform-api";
 import { AppProblem } from "@/application/problem";
 import { getHistoricalCase } from "@/application/cases/history-service";
-import { reportPreviewFromSnapshot } from "@/application/reports/report-service";
+import {
+  reportPreviewFromSnapshot,
+  legacyIssuedReportPreview,
+} from "@/application/reports/report-service";
 import { REPORT_NUMBER_PLACEHOLDER } from "@/domain/report/types";
 
 export function historicalReportFileName(caseNo: string, revisionNo: number) {
@@ -33,6 +36,12 @@ export async function previewHistoricalReport(
     revisionNo,
     context,
   );
+  if (revision.report_draft?.status === "LEGACY_ISSUED") {
+    return legacyIssuedReportPreview(revision.report_draft, {
+      version: revision.version,
+      sourceRevisionNo: revision.revision_no,
+    });
+  }
   const snapshot = revision.report_draft?.snapshot;
   if (!snapshot) throw missingSnapshotProblem();
   return reportPreviewFromSnapshot(

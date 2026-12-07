@@ -50,8 +50,7 @@ export interface SnapshotRun {
   }>;
 }
 
-export interface ReportSnapshotData {
-  schemaVersion: "2.0";
+interface ReportSnapshotContent {
   reportNumber: string;
   case: SnapshotCase;
   inputs: unknown;
@@ -72,5 +71,20 @@ export interface ReportSnapshotData {
     requestedBy: string;
     approvedBy: string;
   }>;
+}
+
+export interface ExportedReportSnapshotData extends ReportSnapshotContent {
+  schemaVersion: "2.0";
   actors: { preparedBy: string; exportedBy: string };
 }
+
+/** Original issued provenance; never relabel an issuer as a new exporter. */
+export interface LegacyIssuedReportSnapshotData extends ReportSnapshotContent {
+  schemaVersion: "1.0";
+  actors: { preparedBy: string; issuedBy: string };
+  limitation: string;
+}
+
+export type ReportSnapshotData =
+  | ExportedReportSnapshotData
+  | LegacyIssuedReportSnapshotData;

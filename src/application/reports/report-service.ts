@@ -13,7 +13,7 @@ import {
   type SnapshotRun,
 } from "@/domain/report/types";
 import { sha256 } from "@/domain/shared/canonical";
-import type { CaseRecord } from "@/infrastructure/data/case-store";
+import type { CaseRecord, ReportDraft } from "@/infrastructure/data/case-store";
 
 const previewableLifecycleStatuses = new Set([
   "CALCULATED",
@@ -45,6 +45,11 @@ export async function previewReport(
       title: "報告草稿尚未可預覽",
       userMessage: "請先完成至少一軌有效計算，再建立報告草稿。",
       retryable: false,
+    });
+  }
+  if (item.report_draft?.status === "LEGACY_ISSUED") {
+    return legacyIssuedReportPreview(item.report_draft, {
+      version: item.version,
     });
   }
   const snapshot = item.report_draft?.snapshot
@@ -128,6 +133,39 @@ export async function exportReportDraft(
     },
     context,
   );
+}
+
+export function legacyIssuedReportPreview<T extends Record<string, unknown>>(
+  report: Extract<ReportDraft, { status: "LEGACY_ISSUED" }>,
+  metadata: T,
+) {
+  const options = {
+    provenance: "LEGACY_ISSUED" as const,
+    legacyIssuedAt: report.issuedAt,
+    legacyIssuedBy: report.issuedBy,
+  };
+  const html = renderReportHtml(report.snapshot, "FORMAL", options);
+  const referenceHtml = renderReportHtml(report.snapshot, "FORMAL", {
+    ...options,
+    includeReferenceCalculations: true,
+  });
+  return {
+    ...metadata,
+    historical: true,
+    exported: false,
+    legacyIssued: true,
+    reportNumber: report.reportNumber,
+    snapshotHash: report.snapshotHash,
+    issuedAt: report.issuedAt,
+    issuedBy: report.issuedBy,
+    storagePath: report.storagePath,
+    case: report.snapshot.case,
+    assessments: report.snapshot.assessments,
+    html,
+    formalHtml: html,
+    htmlWithReferenceCalculations: referenceHtml,
+    formalHtmlWithReferenceCalculations: referenceHtml,
+  };
 }
 
 export function reportPreviewFromSnapshot<T extends Record<string, unknown>>(
