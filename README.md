@@ -146,3 +146,7 @@ Firebase CLI 登入過期時，在互動終端執行 `npx firebase-tools login -
 - [驗證計畫](ai-doc/qa/QA-001-validation-plan.md)
 - [ADR-009：Spark 純靜態 Firebase 架構](ai-doc/decisions/ADR-009-static-firebase-spark-spa.md)
 - [ADR-010：直接產出正式報告](ai-doc/decisions/ADR-010-direct-formal-report-output.md)
+
+### DEV-021 統一本機命令
+
+`npm run dev:local -- solo` 沿既有 `local:host` 開啟單機 1071；`npm run dev:local -- joint` 沿 `local:host -- --integrated` 開啟整合 1070。兩者讀取既有私人 `.grease-local.env`，資料準備仍使用 `npm run local:prepare`，不另建立或重置案件庫。無參數 `npm run dev:local` 保留原 Firebase 1060～1065 入口。未知模式會直接拒絕。`npm run verify:dev-local` 驗 CLI 分派、子程序退出與 IPC 關閉，不啟動服務或資料庫。
