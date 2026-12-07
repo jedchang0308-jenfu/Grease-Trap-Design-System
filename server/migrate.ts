@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { connectDatabase } from "./db";
 import { transaction } from "./auth/session";
 import type { PoolClient } from "pg";
+import { adoptExistingBaseline } from "./local-adoption";
 
 async function applyFile(client: PoolClient, name: string, filename: string) {
   const sql = await readFile(filename, "utf8");
@@ -25,7 +26,11 @@ async function applyFile(client: PoolClient, name: string, filename: string) {
   );
 }
 
-export async function applyMigrations() {
+export async function applyMigrations(
+  options: { adoptExisting?: boolean } = {},
+) {
+  if (options.adoptExisting && process.env.GREASE_TRAP_ENVIRONMENT !== "local")
+    throw new Error("Existing-schema adoption is local only.");
   const connection = await connectDatabase("migrator");
   try {
     await transaction(connection.pool, async (client) => {
@@ -36,6 +41,7 @@ export async function applyMigrations() {
       await client.query(
         "CREATE TABLE IF NOT EXISTS grease_trap_core.migration_ledger (name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
       );
+      if (options.adoptExisting) await adoptExistingBaseline(client);
       for (const name of [
         "001_cases.sql",
         "002_platform_sessions.sql",

@@ -1,5 +1,7 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
+- **2026-12-07 DEV-038 日常既存 schema 採納**：新增 local:prepare -- --adopt-existing，僅本機且需原 SQL/source hash與disposable PG catalog基準完全相符，才記 adopted-existing/ADOPT_EXISTING 後續走原 forward migration。保留原資料，正式流程拒絕此選項；focused unit/native各3項、typecheck/lint已通過，PR/CI待核。
+
 - **2026-12-07 DEV-021 啟動模式對齊**：`dev:local -- solo|joint` 轉接既有 local:host；無參數保留舊入口。CLI 聚焦驗證用 `npm run verify:dev-local`，未啟動 runtime／DB 或發布；操作與私人設定見 README 的 DEV-021 段落。
 
 文件狀態：`DEV-037 原選值依據修改及本輪報告 A／B 對照表與美化預覽工具列已部署正式 Hosting；資產／路由 smoke 通過，指定案件 ID 在正式站不存在，因此資料載入後的報告 UI QC 待有效案件；DEV-036 用餐區面積雙欄與選擇性同步已實作／本次 UI QC 待補；DEV-035 查表說明整合覆蓋視窗已實作／本次 UI QC 待補；DEV-034 用水量參考表入口整合已實作／本次 UI QC 待補；DEV-033 雙算法輸入逐列比較已完成本機 UI 驗證；DEV-032 查表值預填已實作；DEV-031 本機啟動重用與埠衝突復原已完成；DEV-030 已部署`

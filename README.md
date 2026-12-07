@@ -150,3 +150,5 @@ Firebase CLI 登入過期時，在互動終端執行 `npx firebase-tools login -
 ### DEV-021 統一本機命令
 
 `npm run dev:local -- solo` 沿既有 `local:host` 開啟單機 1071；`npm run dev:local -- joint` 沿 `local:host -- --integrated` 開啟整合 1070。兩者讀取既有私人 `.grease-local.env`，資料準備仍使用 `npm run local:prepare`，不另建立或重置案件庫。無參數 `npm run dev:local` 保留原 Firebase 1060～1065 入口。未知模式會直接拒絕。`npm run verify:dev-local` 驗 CLI 分派、子程序退出與 IPC 關閉，不啟動服務或資料庫。
+
+既有本機庫若已由原 owner 建好 001／002 的四張表但沒有 App ledger，可明確執行 `npm run local:prepare -- --adopt-existing`。此選項只允許 loopback 本機庫，先比對從 disposable PostgreSQL 原 SQL 生成、綁定來源 SHA 的完整 schema 基準；欄位、型別、預設值、約束、索引、函式、owner、權限或 trigger 任一不同都拒絕。完全一致才記錄 `origin=adopted-existing` 與 `ADOPT_EXISTING` 採納收據，保留所有資料，不假稱重新執行舊 SQL，再走原 003／local forward migration。正常空庫使用原 `local:prepare`，正式流程不接受此選項。
