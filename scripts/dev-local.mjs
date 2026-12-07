@@ -38,9 +38,11 @@ export function runInvocation(plan, parent = process) {
     const message = (value) => {
       if (child.connected) child.send(value);
     };
+    const disconnect = () => message("shutdown");
     const interrupt = () => child.kill("SIGINT");
     const terminate = () => child.kill("SIGTERM");
     parent.on("message", message);
+    parent.once("disconnect", disconnect);
     parent.on("SIGINT", interrupt);
     parent.on("SIGTERM", terminate);
     let failed = false;
@@ -50,6 +52,7 @@ export function runInvocation(plan, parent = process) {
     });
     child.once("close", (code, signal) => {
       parent.off("message", message);
+      parent.off("disconnect", disconnect);
       parent.off("SIGINT", interrupt);
       parent.off("SIGTERM", terminate);
       resolve(failed ? 1 : (code ?? (signal === "SIGINT" ? 130 : 143)));
