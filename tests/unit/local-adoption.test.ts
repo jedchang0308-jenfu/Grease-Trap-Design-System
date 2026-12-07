@@ -6,6 +6,7 @@ import {
   snapshotDifferences,
   baselineSourceHashes,
   adoptExistingBaseline,
+  isDisposableAdoptionService,
 } from "../../server/local-adoption";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -41,5 +42,30 @@ describe("source-bound local existing-schema adoption", () => {
       adoptExistingBaseline({ query } as unknown as PoolClient),
     ).rejects.toThrow("local only");
     expect(query).not.toHaveBeenCalled();
+  });
+  it("limits the Docker service exception to the exact disposable CI endpoint", () => {
+    const env = {
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      DATABASE_URL: "postgresql://postgres@127.0.0.1:5432/grease_adoption_test",
+    };
+    expect(
+      isDisposableAdoptionService({ db: "grease_adoption_test" }, env),
+    ).toBe(true);
+    for (const target of ["jenfu_local_shared_daily", "jenfu_prod"])
+      expect(isDisposableAdoptionService({ db: target }, env)).toBe(false);
+    for (const changed of [
+      { CI: "false" },
+      { GITHUB_ACTIONS: "false" },
+      { DATABASE_URL: env.DATABASE_URL.replace("127.0.0.1", "remote.example") },
+      { DATABASE_URL: env.DATABASE_URL.replace(":5432", ":51870") },
+      { DATABASE_URL: env.DATABASE_URL.replace("postgres@", "other@") },
+    ])
+      expect(
+        isDisposableAdoptionService(
+          { db: "grease_adoption_test" },
+          { ...env, ...changed },
+        ),
+      ).toBe(false);
   });
 });

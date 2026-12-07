@@ -84,6 +84,30 @@ export function snapshotDifferences(
   );
 }
 
+/** Same exact CI-service qualification used by the existing inspect fixture. */
+export function isDisposableAdoptionService(
+  target: { db: string },
+  env: NodeJS.ProcessEnv,
+) {
+  if (
+    env.CI !== "true" ||
+    env.GITHUB_ACTIONS !== "true" ||
+    target.db !== "grease_adoption_test"
+  )
+    return false;
+  try {
+    const url = new URL(env.DATABASE_URL ?? "");
+    return (
+      url.hostname === "127.0.0.1" &&
+      url.port === "5432" &&
+      url.pathname === "/grease_adoption_test" &&
+      url.username === "postgres"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Explicit local-only adoption records provenance; it never pretends old SQL ran. */
 export async function adoptExistingBaseline(client: PoolClient) {
   if (
@@ -98,7 +122,8 @@ export async function adoptExistingBaseline(client: PoolClient) {
     )
   ).rows[0];
   if (
-    target.host !== "127.0.0.1" ||
+    (target.host !== "127.0.0.1" &&
+      !isDisposableAdoptionService(target, process.env)) ||
     !/^(grease_[a-z0-9_]+|jenfu_local_[a-z0-9_]+)$/.test(target.db)
   )
     throw Error("Existing-schema adoption requires a loopback local database.");
@@ -154,7 +179,7 @@ export async function adoptExistingBaseline(client: PoolClient) {
   );
   const receipt = {
     operation: "ADOPT_EXISTING",
-    baselineManifestSha256: digest(raw),
+    baselineManifestSha256: digest(raw.replaceAll("\r\n", "\n")),
     schemaSha256: digest(JSON.stringify(actual)),
     sources: hashes,
     retainedRows: rows,

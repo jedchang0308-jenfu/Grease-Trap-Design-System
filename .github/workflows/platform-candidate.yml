@@ -40,4 +40,5 @@ jobs:
           createdb jenfu_prod
           createdb grease_adoption_test
           psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE ROLE jenfu_grease_trap_runtime; CREATE ROLE jenfu_orgmaster_migrator; CREATE ROLE jenfu_platform_migrator;"
-          npx --no-install vitest run tests/integration/platform-cases.pg.test.ts tests/integration/platform-session.pg.test.ts tests/integration/platform-inspect.pg.test.ts tests/integration/platform-adoption.pg.test.ts
+          npx --no-install vitest run tests/integration/platform-cases.pg.test.ts tests/integration/platform-session.pg.test.ts tests/integration/platform-inspect.pg.test.ts
+          npx --no-install vitest run tests/integration/platform-adoption.pg.test.ts
