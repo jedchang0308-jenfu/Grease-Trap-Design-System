@@ -27,6 +27,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run verify:dev-local
       - run: npm run lint && npm run typecheck && npm run format:check
       - run: npm test
       - run: npm run build:platform
