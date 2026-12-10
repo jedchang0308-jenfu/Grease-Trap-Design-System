@@ -1,6 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Pool } from "pg";
 import { chromium } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -8,6 +10,9 @@ import { createApp } from "../../server/app";
 import {
   beginLogin,
   cookie,
+  digest,
+  opaque,
+  callbackPath,
   matchCallback,
   sessionCookie,
   transactionCookie,
@@ -511,6 +516,13 @@ beforeAll(async () => {
   )
     throw new Error("Requires a fresh loopback test database");
   await pool.query(`
+    DO $roles$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='jenfu_grease_trap_runtime') THEN CREATE ROLE jenfu_grease_trap_runtime NOLOGIN; END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='jenfu_platform_migrator') THEN CREATE ROLE jenfu_platform_migrator NOLOGIN; END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='jenfu_orgmaster_migrator') THEN CREATE ROLE jenfu_orgmaster_migrator NOLOGIN; END IF;
+    END;
+    $roles$;
     CREATE SCHEMA grease_trap_core; CREATE SCHEMA grease_trap_contract; CREATE SCHEMA platform_contract; CREATE SCHEMA orgmaster_contract;
     CREATE FUNCTION platform_contract.read_grease_trap_principal_auth_state_v1(p text) RETURNS TABLE(principal_id text,auth_epoch bigint,revoked_before timestamptz) LANGUAGE SQL AS $$SELECT p,1::bigint,NULL::timestamptz$$;
     CREATE TABLE orgmaster_contract.fixture_grants(principal_id text PRIMARY KEY,employee_id text,assignment_version bigint,valid_until timestamptz,application_id text DEFAULT 'grease-trap',assignment_role text DEFAULT 'user');
@@ -522,6 +534,7 @@ beforeAll(async () => {
     "001_cases.sql",
     "002_platform_sessions.sql",
     "003_session_scope_audit.sql",
+    "004_local_persistent_sessions.sql",
   ])
     await pool.query(await readFile("db/migrations/" + f, "utf8"));
   await pool.query(await readFile("db/local/standalone.sql", "utf8"));
@@ -545,6 +558,528 @@ afterAll(async () => {
     );
   await pool.end();
 });
+
+it.skipIf(!url)(
+  "keeps local sessions without a time expiry while preserving assignment deadlines and revocation",
+  async () => {
+    const standaloneConfig: SsoConfig = {
+      ...config,
+      local: { mode: "standalone" },
+    };
+    const standaloneApp = createApp(pool, standaloneConfig, "dist-platform");
+    await new Promise<void>((ok) => standaloneApp.listen(0, "127.0.0.1", ok));
+    standaloneConfig.appOrigin =
+      "http://127.0.0.1:" + (standaloneApp.address() as AddressInfo).port;
+    let standaloneToken = "";
+    try {
+      const login = await fetch(
+        standaloneConfig.appOrigin + "/api/auth/local/login",
+        {
+          method: "POST",
+          redirect: "manual",
+          headers: {
+            origin: standaloneConfig.appOrigin,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({ person: "grease-local:admin" }),
+        },
+      );
+      expect(login.status).toBe(303);
+      const sessionCookie = login.headers
+        .getSetCookie()
+        .find((value) =>
+          value.startsWith(cookieNames(standaloneConfig).session + "="),
+        )!;
+      expect(sessionCookie).toBeTruthy();
+      expect(sessionCookie).toMatch(/Max-Age=34560000/i);
+      standaloneToken = sessionCookie.split(";", 1)[0];
+      const token = standaloneToken.slice(standaloneToken.indexOf("=") + 1);
+      const stored = await pool.query(
+        "SELECT persistence_mode, expires_at, session_mode FROM grease_trap_core.sessions WHERE token_hash=$1",
+        [digest(token)],
+      );
+      expect(stored.rows).toEqual([
+        {
+          persistence_mode: "local-unbounded",
+          expires_at: null,
+          session_mode: "standalone",
+        },
+      ]);
+      const standaloneSession = await fetch(
+        standaloneConfig.appOrigin + "/api/auth/session",
+        { headers: { cookie: standaloneToken } },
+      );
+      expect(standaloneSession.status).toBe(200);
+      expect(standaloneSession.headers.get("set-cookie")).toMatch(
+        /Max-Age=34560000/i,
+      );
+      expect(await standaloneSession.json()).toMatchObject({
+        session: {
+          expiresAt: null,
+          persistence: "local-unbounded",
+          policyVersion: "jenfu.local-session-policy.v1",
+        },
+      });
+      await pool.query(
+        "UPDATE grease_trap_core.local_people SET enabled=false WHERE id='grease-local:admin'",
+      );
+      expect(
+        (
+          await fetch(standaloneConfig.appOrigin + "/api/auth/session", {
+            headers: { cookie: standaloneToken },
+          })
+        ).status,
+      ).toBe(401);
+      await pool.query(
+        "UPDATE grease_trap_core.local_people SET enabled=true WHERE id='grease-local:admin'",
+      );
+      expect(
+        (
+          await fetch(standaloneConfig.appOrigin + "/api/auth/session", {
+            headers: { cookie: standaloneToken },
+          })
+        ).status,
+      ).toBe(401);
+    } finally {
+      await pool.query(
+        "UPDATE grease_trap_core.local_people SET enabled=true WHERE id='grease-local:admin'",
+      );
+      await new Promise<void>((ok) => standaloneApp.close(() => ok()));
+    }
+
+    const integratedConfig: SsoConfig = {
+      ...config,
+      local: {
+        mode: "integrated",
+        testIdentityIssuer: "urn:jenfu:local-principal-sandbox",
+      },
+    };
+    const integratedApp = createApp(
+      pool,
+      integratedConfig,
+      "dist-platform",
+      async (_config, code) => {
+        const issuedAt = new Date().toISOString();
+        const sourceSessionExpiresAt = new Date(
+          Date.now() + 60000,
+        ).toISOString();
+        if (code.startsWith("G"))
+          return validateHandoff(integratedConfig, {
+            contractVersion: "jenfu.sso-handoff.v5",
+            issuer: integratedConfig.platformOrigin + "/api/sso",
+            audience: "grease-trap",
+            identity: {
+              identityIssuer: integratedConfig.identityIssuer,
+              identitySubject: "persistent-local-joint",
+              principalId: "persistent-local-joint",
+              employeeId: "persistent-local-joint",
+            },
+            authentication: {
+              authenticatedAt: issuedAt,
+              emailVerified: true,
+              email: "local@example.invalid",
+              signInProvider: "google.com",
+              secondFactor: null,
+              assuranceLevel: "aal1",
+            },
+            authState: { authEpoch: 1, revokedBefore: null },
+            authorization: {
+              applicationId: "grease-trap",
+              assignmentVersion: grantVersion,
+            },
+            issuedAt,
+            expiresAt: new Date(Date.now() + 30000).toISOString(),
+            sourceSessionExpiresAt,
+          });
+        if (code.startsWith("L"))
+          return validateHandoff(integratedConfig, {
+            contractVersion: "jenfu.local-google-handoff.v1",
+            issuer: integratedConfig.platformOrigin + "/api/sso",
+            audience: "grease-trap",
+            source: "google",
+            identity: {
+              identityIssuer: integratedConfig.identityIssuer,
+              identitySubject: "persistent-local-joint",
+              principalId: "persistent-local-joint",
+              employeeId: "persistent-local-joint",
+            },
+            mappingRevision: "1",
+            authState: { authEpoch: 1, revokedBefore: null },
+            authenticatedAt: issuedAt,
+            issuedAt,
+            expiresAt: new Date(Date.now() + 30000).toISOString(),
+            sourceSessionExpiresAt: null,
+            sessionPolicy: {
+              policyVersion: "jenfu.local-session-policy.v1",
+              persistence: "local-unbounded",
+            },
+            googleProof: {
+              email: "person@example.invalid",
+              emailVerified: true,
+              signInProvider: "google.com",
+              secondFactor: "totp",
+            },
+            authorization: {
+              applicationId: "grease-trap",
+              assignmentVersion: grantVersion,
+            },
+          });
+        if (code.startsWith("V"))
+          return validateHandoff(integratedConfig, {
+            contractVersion: "jenfu.local-host-handoff.v1",
+            issuer: integratedConfig.platformOrigin + "/api/sso",
+            audience: "grease-trap",
+            source: "central-test",
+            identity: {
+              identityIssuer: integratedConfig.local!.testIdentityIssuer!,
+              identitySubject: "persistent-local-joint",
+              principalId: "persistent-local-joint",
+              employeeId: "persistent-local-joint",
+            },
+            mappingRevision: "1",
+            authState: { authEpoch: 1, revokedBefore: null },
+            authenticatedAt: issuedAt,
+            issuedAt,
+            expiresAt: new Date(Date.now() + 30000).toISOString(),
+            sourceSessionExpiresAt,
+            authorization: {
+              applicationId: "grease-trap",
+              assignmentVersion: grantVersion,
+            },
+          });
+        return validateHandoff(integratedConfig, {
+          contractVersion: "jenfu.local-host-handoff.v2",
+          issuer: integratedConfig.platformOrigin + "/api/sso",
+          audience: "grease-trap",
+          source: "central-test",
+          identity: {
+            identityIssuer: integratedConfig.local!.testIdentityIssuer!,
+            identitySubject: "persistent-local-joint",
+            principalId: "persistent-local-joint",
+            employeeId: "persistent-local-joint",
+          },
+          mappingRevision: "1",
+          authState: { authEpoch: 1, revokedBefore: null },
+          authenticatedAt: issuedAt,
+          issuedAt,
+          expiresAt: new Date(Date.now() + 30000).toISOString(),
+          sourceSessionExpiresAt: null,
+          sessionPolicy: {
+            policyVersion: "jenfu.local-session-policy.v1",
+            persistence: "local-unbounded",
+          },
+          authorization: {
+            applicationId: "grease-trap",
+            assignmentVersion: grantVersion,
+          },
+        });
+      },
+    );
+    await new Promise<void>((ok) => integratedApp.listen(0, "127.0.0.1", ok));
+    integratedConfig.appOrigin =
+      "http://127.0.0.1:" + (integratedApp.address() as AddressInfo).port;
+    const principal = "persistent-local-joint";
+    let jointCookie = "";
+    try {
+      await pool.query(
+        "INSERT INTO orgmaster_contract.fixture_grants(principal_id,employee_id,assignment_version,valid_until) VALUES ($1,$1,$2,NULL)",
+        [principal, grantVersion],
+      );
+      const start = beginLogin(integratedConfig, "/cases");
+      const state = new URL(start.target).searchParams.get("state")!;
+      const callback = await fetch(
+        integratedConfig.appOrigin +
+          callbackPath +
+          "?" +
+          new URLSearchParams({
+            code: "P" + opaque().slice(1),
+            state,
+            iss: integratedConfig.platformOrigin + "/api/sso",
+          }),
+        {
+          redirect: "manual",
+          headers: { cookie: start.cookie.split(";", 1)[0] },
+        },
+      );
+      expect(callback.status).toBe(303);
+      const sessionHeader = callback.headers
+        .getSetCookie()
+        .find((value) =>
+          value.startsWith(cookieNames(integratedConfig).session + "="),
+        )!;
+      expect(sessionHeader).toBeTruthy();
+      expect(sessionHeader).toMatch(/Max-Age=34560000/i);
+      jointCookie = sessionHeader.split(";", 1)[0];
+      const jointToken = jointCookie.slice(jointCookie.indexOf("=") + 1);
+      const stored = await pool.query(
+        "SELECT persistence_mode, expires_at, session_mode FROM grease_trap_core.sessions WHERE token_hash=$1",
+        [digest(jointToken)],
+      );
+      expect(stored.rows).toEqual([
+        {
+          persistence_mode: "local-unbounded",
+          expires_at: null,
+          session_mode: "integrated",
+        },
+      ]);
+      const jointSession = await fetch(
+        integratedConfig.appOrigin + "/api/auth/session",
+        { headers: { cookie: jointCookie } },
+      );
+      expect(jointSession.status).toBe(200);
+      expect(await jointSession.json()).toMatchObject({
+        session: {
+          expiresAt: null,
+          persistence: "local-unbounded",
+          policyVersion: "jenfu.local-session-policy.v1",
+        },
+      });
+
+      const googleStart = beginLogin(integratedConfig, "/cases");
+      const googleState = new URL(googleStart.target).searchParams.get(
+        "state",
+      )!;
+      const googleCallback = await fetch(
+        integratedConfig.appOrigin +
+          callbackPath +
+          "?" +
+          new URLSearchParams({
+            code: "G" + opaque().slice(1),
+            state: googleState,
+            iss: integratedConfig.platformOrigin + "/api/sso",
+          }),
+        {
+          redirect: "manual",
+          headers: { cookie: googleStart.cookie.split(";", 1)[0] },
+        },
+      );
+      const googleHeader = googleCallback.headers
+        .getSetCookie()
+        .find((value) =>
+          value.startsWith(cookieNames(integratedConfig).session + "="),
+        )!;
+      const googleToken = googleHeader
+        .split(";", 1)[0]
+        .slice(googleHeader.indexOf("=") + 1);
+      const google = await pool.query(
+        "SELECT persistence_mode, expires_at FROM grease_trap_core.sessions WHERE token_hash=$1",
+        [digest(googleToken)],
+      );
+      expect(google.rows[0].persistence_mode).toBe("finite");
+      expect(google.rows[0].expires_at).toBeTruthy();
+
+      const localGoogleStart = beginLogin(integratedConfig, "/cases");
+      const localGoogleState = new URL(
+        localGoogleStart.target,
+      ).searchParams.get("state")!;
+      const localGoogleCallback = await fetch(
+        integratedConfig.appOrigin +
+          callbackPath +
+          "?" +
+          new URLSearchParams({
+            code: "L" + opaque().slice(1),
+            state: localGoogleState,
+            iss: integratedConfig.platformOrigin + "/api/sso",
+          }),
+        {
+          redirect: "manual",
+          headers: { cookie: localGoogleStart.cookie.split(";", 1)[0] },
+        },
+      );
+      const localGoogleHeader = localGoogleCallback.headers
+        .getSetCookie()
+        .find((value) =>
+          value.startsWith(cookieNames(integratedConfig).session + "="),
+        )!;
+      const localGoogleToken = localGoogleHeader
+        .split(";", 1)[0]
+        .slice(localGoogleHeader.indexOf("=") + 1);
+      const localGoogleSession = await pool.query(
+        "SELECT persistence_mode, expires_at FROM grease_trap_core.sessions WHERE token_hash=$1",
+        [digest(localGoogleToken)],
+      );
+      expect(localGoogleSession.rows).toEqual([
+        { persistence_mode: "local-unbounded", expires_at: null },
+      ]);
+
+      const finiteStart = beginLogin(integratedConfig, "/cases");
+      const finiteState = new URL(finiteStart.target).searchParams.get(
+        "state",
+      )!;
+      const finiteCallback = await fetch(
+        integratedConfig.appOrigin +
+          callbackPath +
+          "?" +
+          new URLSearchParams({
+            code: "V" + opaque().slice(1),
+            state: finiteState,
+            iss: integratedConfig.platformOrigin + "/api/sso",
+          }),
+        {
+          redirect: "manual",
+          headers: { cookie: finiteStart.cookie.split(";", 1)[0] },
+        },
+      );
+      const finiteHeader = finiteCallback.headers
+        .getSetCookie()
+        .find((value) =>
+          value.startsWith(cookieNames(integratedConfig).session + "="),
+        )!;
+      const finiteToken = finiteHeader
+        .split(";", 1)[0]
+        .slice(finiteHeader.indexOf("=") + 1);
+      const finite = await pool.query(
+        "SELECT persistence_mode, expires_at FROM grease_trap_core.sessions WHERE token_hash=$1",
+        [digest(finiteToken)],
+      );
+      expect(finite.rows[0].persistence_mode).toBe("finite");
+      expect(finite.rows[0].expires_at).toBeTruthy();
+
+      const validUntil = new Date(Date.now() + 2 * 3600000);
+      await pool.query(
+        "UPDATE orgmaster_contract.fixture_grants SET valid_until=$2 WHERE principal_id=$1",
+        [principal, validUntil],
+      );
+      const temporaryStart = beginLogin(integratedConfig, "/cases");
+      const temporaryState = new URL(temporaryStart.target).searchParams.get(
+        "state",
+      )!;
+      const temporaryCallback = await fetch(
+        integratedConfig.appOrigin +
+          callbackPath +
+          "?" +
+          new URLSearchParams({
+            code: "P" + opaque().slice(1),
+            state: temporaryState,
+            iss: integratedConfig.platformOrigin + "/api/sso",
+          }),
+        {
+          redirect: "manual",
+          headers: { cookie: temporaryStart.cookie.split(";", 1)[0] },
+        },
+      );
+      const temporaryHeader = temporaryCallback.headers
+        .getSetCookie()
+        .find((value) =>
+          value.startsWith(cookieNames(integratedConfig).session + "="),
+        )!;
+      const temporaryToken = temporaryHeader
+        .split(";", 1)[0]
+        .slice(temporaryHeader.indexOf("=") + 1);
+      const temporary = await pool.query(
+        "SELECT persistence_mode, expires_at FROM grease_trap_core.sessions WHERE token_hash=$1",
+        [digest(temporaryToken)],
+      );
+      expect(temporary.rows[0].persistence_mode).toBe("finite");
+      expect(new Date(temporary.rows[0].expires_at).getTime()).toBe(
+        validUntil.getTime(),
+      );
+    } finally {
+      await pool.query(
+        "DELETE FROM grease_trap_core.sessions WHERE principal_id=$1",
+        [principal],
+      );
+      await pool.query(
+        "DELETE FROM orgmaster_contract.fixture_grants WHERE principal_id=$1",
+        [principal],
+      );
+      await new Promise<void>((ok) => integratedApp.close(() => ok()));
+    }
+  },
+  60000,
+);
+
+it.skipIf(!url)(
+  "restores the same solo identity after closing and reopening a persistent browser profile",
+  async () => {
+    const localConfig: SsoConfig = { ...config, local: { mode: "standalone" } };
+    const localApp = createApp(pool, localConfig, "dist-platform");
+    await new Promise<void>((ok) => localApp.listen(0, "127.0.0.1", ok));
+    localConfig.appOrigin =
+      "http://127.0.0.1:" + (localApp.address() as AddressInfo).port;
+    const userDataDir = await mkdtemp(
+      join(tmpdir(), "grease-persistent-login-"),
+    );
+    let context = await chromium.launchPersistentContext(userDataDir, {
+      headless: true,
+    });
+    try {
+      let page = context.pages()[0] ?? (await context.newPage());
+      await page.goto(localConfig.appOrigin + "/cases");
+      await page.getByRole("link", { name: "選擇本機測試身分" }).click();
+      await page
+        .getByRole("button", { name: "本系統管理員", exact: true })
+        .click();
+      await page.goto(localConfig.appOrigin + "/cases");
+      const firstSession = await page.evaluate(async () => {
+        const response = await fetch("/api/auth/session", {
+          cache: "no-store",
+        });
+        return { status: response.status, body: await response.json() };
+      });
+      expect(firstSession.status).toBe(200);
+      expect(firstSession.body).toMatchObject({
+        session: {
+          expiresAt: null,
+          persistence: "local-unbounded",
+          policyVersion: "jenfu.local-session-policy.v1",
+        },
+      });
+      const firstCookies = await context.cookies();
+      const firstCookie = firstCookies.find(
+        (value) => value.name === cookieNames(localConfig).session,
+      );
+      expect(
+        firstCookie,
+        JSON.stringify(
+          firstCookies.map(({ name, domain, expires, secure, httpOnly }) => ({
+            name,
+            domain,
+            expires,
+            secure,
+            httpOnly,
+          })),
+        ),
+      ).toBeDefined();
+      expect(firstCookie?.expires).toBeGreaterThan(
+        Date.now() / 1000 + 300 * 24 * 60 * 60,
+      );
+      await context.close();
+
+      context = await chromium.launchPersistentContext(userDataDir, {
+        headless: true,
+      });
+      page = context.pages()[0] ?? (await context.newPage());
+      await page.goto(localConfig.appOrigin + "/cases");
+      const resumed = await page.evaluate(async () => {
+        const response = await fetch("/api/auth/session", {
+          cache: "no-store",
+        });
+        return { status: response.status, body: await response.json() };
+      });
+      expect(resumed.status).toBe(200);
+      expect(resumed.body).toMatchObject({
+        session: {
+          expiresAt: null,
+          persistence: "local-unbounded",
+          policyVersion: "jenfu.local-session-policy.v1",
+        },
+      });
+      const restoredCookie = (await context.cookies()).find(
+        (value) => value.name === cookieNames(localConfig).session,
+      );
+      expect(restoredCookie?.expires).toBeGreaterThan(
+        Date.now() / 1000 + 300 * 24 * 60 * 60,
+      );
+      await page.evaluate(() => fetch("/api/auth/logout", { method: "POST" }));
+    } finally {
+      await context.close();
+      await rm(userDataDir, { recursive: true, force: true });
+      await new Promise<void>((ok) => localApp.close(() => ok()));
+    }
+  },
+  60000,
+);
 
 it("binds callbacks to the original start and rejects an expired transaction", () => {
   const start = beginLogin(config, "//foreign.invalid", 1000);

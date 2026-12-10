@@ -1,6 +1,9 @@
 import type { Pool, PoolClient } from "pg";
 import { digest, opaque, type Handoff } from "./sso";
 
+export const localPersistentCookieSeconds = 400 * 24 * 60 * 60;
+export const localSessionPolicyVersion = "jenfu.local-session-policy.v1";
+
 export function httpError(status: number, message: string): Error {
   return Object.assign(new Error(message), { status });
 }
@@ -36,6 +39,7 @@ export async function createSession(
   client: PoolClient,
   handoff: Handoff,
   previous: string,
+  localMode = false,
 ) {
   const { principalId, employeeId } = handoff.identity;
   if (principalId.startsWith("grease-local:"))
@@ -75,21 +79,40 @@ export async function createSession(
   )
     throw httpError(403, "目前沒有此系統的有效資格。");
   const now = Date.now();
-  const expiry = Math.min(
-    now + 8 * 3600000,
-    Date.parse(handoff.sourceSessionExpiresAt),
-    grant.valid_until ? new Date(grant.valid_until).getTime() : Infinity,
-  );
+  const assignmentExpiry = grant.valid_until
+    ? new Date(grant.valid_until).getTime()
+    : null;
+  const policy = "sessionPolicy" in handoff ? handoff.sessionPolicy : undefined;
+  const persistentSource =
+    policy?.policyVersion === localSessionPolicyVersion &&
+    policy.persistence === "local-unbounded";
+  const locallyPersistent =
+    localMode && persistentSource && assignmentExpiry === null;
+  const expiry = locallyPersistent
+    ? null
+    : localMode && persistentSource
+      ? assignmentExpiry
+      : localMode
+        ? Math.min(
+            now + 8 * 3600000,
+            Date.parse(handoff.sourceSessionExpiresAt!),
+            assignmentExpiry ?? Infinity,
+          )
+        : Math.min(
+            now + 8 * 3600000,
+            Date.parse(handoff.sourceSessionExpiresAt!),
+            assignmentExpiry ?? Infinity,
+          );
   if (
     Date.parse(handoff.expiresAt) <= now ||
-    !Number.isFinite(expiry) ||
-    expiry <= now
+    (expiry !== null && (!Number.isFinite(expiry) || expiry <= now))
   )
     throw httpError(403, "登入交接已逾時。");
   return issueSession(client, previous, {
     principalId,
     displayName: employeeId,
     expiry,
+    persistenceMode: locallyPersistent ? "local-unbounded" : "finite",
     version: grant.assignment_version,
     mode: "integrated",
     caseAccess: true,
@@ -127,7 +150,8 @@ export async function localLogin(
     mode: "standalone",
     source: "standalone-test",
     issuer: "grease-trap:local",
-    expiry: Date.now() + 8 * 3600000,
+    expiry: null,
+    persistenceMode: "local-unbounded",
   });
 }
 
@@ -137,7 +161,8 @@ async function issueSession(
   scope: {
     principalId: string;
     displayName: string;
-    expiry: number;
+    expiry: number | null;
+    persistenceMode: "finite" | "local-unbounded";
     version: number;
     mode: SessionMode;
     caseAccess: boolean;
@@ -148,23 +173,30 @@ async function issueSession(
   const value = opaque();
   if (previous) await endSession(client, previous, scope.mode);
   await client.query(
-    "DELETE FROM grease_trap_core.sessions WHERE token_hash IN (SELECT token_hash FROM grease_trap_core.sessions WHERE expires_at <= now() ORDER BY expires_at, token_hash LIMIT 50)",
+    "DELETE FROM grease_trap_core.sessions WHERE token_hash IN (SELECT token_hash FROM grease_trap_core.sessions WHERE persistence_mode='finite' AND expires_at <= now() ORDER BY expires_at, token_hash LIMIT 50)",
   );
   await client.query(
-    "INSERT INTO grease_trap_core.sessions(token_hash,principal_id,employee_id,assignment_version,expires_at,session_mode,case_access,identity_source,identity_issuer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    "INSERT INTO grease_trap_core.sessions(token_hash,principal_id,employee_id,assignment_version,expires_at,persistence_mode,session_mode,case_access,identity_source,identity_issuer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
     [
       digest(value),
       scope.principalId,
       scope.displayName,
       scope.version,
-      new Date(scope.expiry),
+      scope.expiry === null ? null : new Date(scope.expiry),
+      scope.persistenceMode,
       scope.mode,
       scope.caseAccess,
       scope.source,
       scope.issuer,
     ],
   );
-  return { value, seconds: Math.floor((scope.expiry - Date.now()) / 1000) };
+  return {
+    value,
+    seconds:
+      scope.persistenceMode === "local-unbounded"
+        ? localPersistentCookieSeconds
+        : Math.floor((scope.expiry! - Date.now()) / 1000),
+  };
 }
 export async function sessionActor(
   client: PoolClient,
@@ -174,7 +206,7 @@ export async function sessionActor(
   if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) throw httpError(401, "請重新登入。");
   const tokenHash = digest(token);
   const query =
-    "SELECT principal_id, employee_id,case_access,identity_source,identity_issuer FROM grease_trap_core.sessions WHERE token_hash=$1 AND session_mode=$2 AND expires_at > clock_timestamp()";
+    "SELECT principal_id, employee_id,case_access,identity_source,identity_issuer,persistence_mode,expires_at FROM grease_trap_core.sessions WHERE token_hash=$1 AND session_mode=$2 AND (persistence_mode='local-unbounded' OR expires_at > clock_timestamp())";
   const first = (await client.query(query, [tokenHash, mode])).rows[0];
   if (!first) throw httpError(401, "請重新登入。");
   await lockPrincipal(client, first.principal_id);
@@ -190,6 +222,11 @@ export async function sessionActor(
     caseAccess: current.case_access as boolean,
     source: String(current.identity_source),
     issuer: current.identity_issuer as string | null,
+    persistenceMode: current.persistence_mode as "finite" | "local-unbounded",
+    expiresAt:
+      current.expires_at === null
+        ? null
+        : new Date(current.expires_at as Date).toISOString(),
   };
 }
 export async function endSession(
