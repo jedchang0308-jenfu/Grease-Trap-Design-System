@@ -62,3 +62,97 @@ it("accepts the exact local central proof only on the explicitly bound integrate
     ),
   ).toThrow();
 });
+
+it("requires an exact v2 policy object and null source expiry for persistent central sessions", () => {
+  const persistentProof = {
+    ...proof,
+    contractVersion: "jenfu.local-host-handoff.v2",
+    sourceSessionExpiresAt: null,
+    sessionPolicy: {
+      policyVersion: "jenfu.local-session-policy.v1",
+      persistence: "local-unbounded",
+    },
+  };
+  expect(validateHandoff(config, persistentProof, now).contractVersion).toBe(
+    "jenfu.local-host-handoff.v2",
+  );
+  for (const bad of [
+    {
+      ...persistentProof,
+      sourceSessionExpiresAt: proof.sourceSessionExpiresAt,
+    },
+    {
+      ...persistentProof,
+      sessionPolicy: {
+        ...persistentProof.sessionPolicy,
+        persistence: "finite",
+      },
+    },
+    {
+      ...proof,
+      sessionPolicy: persistentProof.sessionPolicy,
+    },
+  ])
+    expect(() => validateHandoff(config, bad, now)).toThrow();
+});
+
+it("accepts only the exact local Google proof and preserves the established second factor", () => {
+  const googleBase = {
+    contractVersion: "jenfu.local-google-handoff.v1",
+    issuer: config.platformOrigin + "/api/sso",
+    audience: "grease-trap",
+    source: "google",
+    identity: {
+      ...proof.identity,
+      identityIssuer: config.identityIssuer,
+    },
+    mappingRevision: "1",
+    authState: proof.authState,
+    authenticatedAt: new Date(now - 1000).toISOString(),
+    issuedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + 59000).toISOString(),
+    sourceSessionExpiresAt: null,
+    sessionPolicy: {
+      policyVersion: "jenfu.local-session-policy.v1",
+      persistence: "local-unbounded",
+    },
+    authorization: proof.authorization,
+  };
+  for (const secondFactor of [null, "totp"] as const) {
+    const accepted = validateHandoff(config, {
+      ...googleBase,
+      googleProof: {
+        email: "verified@example.invalid",
+        emailVerified: true,
+        signInProvider: "google.com",
+        secondFactor,
+      },
+    });
+    expect(accepted.contractVersion).toBe("jenfu.local-google-handoff.v1");
+    if ("googleProof" in accepted)
+      expect(accepted.googleProof.secondFactor).toBe(secondFactor);
+  }
+  for (const bad of [
+    {
+      emailVerified: false,
+      email: "verified@example.invalid",
+      signInProvider: "google.com",
+      secondFactor: null,
+    },
+    {
+      emailVerified: true,
+      email: "verified@example.invalid",
+      signInProvider: "password",
+      secondFactor: null,
+    },
+    {
+      emailVerified: true,
+      email: "verified@example.invalid",
+      signInProvider: "google.com",
+      secondFactor: "sms",
+    },
+  ])
+    expect(() =>
+      validateHandoff(config, { ...googleBase, googleProof: bad }),
+    ).toThrow();
+});

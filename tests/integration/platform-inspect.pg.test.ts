@@ -78,6 +78,7 @@ it.skipIf(!url)(
         expect(before.target.read_only).toBe("on");
         expect(before.pendingMigrations).toEqual([
           "003_session_scope_audit.sql",
+          "004_local_persistent_sessions.sql",
         ]);
         expect(
           (
@@ -92,6 +93,10 @@ it.skipIf(!url)(
         ).rejects.toMatchObject({ code: "25006" });
         await client.query("ROLLBACK");
         await apply("003_session_scope_audit.sql");
+        expect(
+          (await inspectReleaseDatabase(client)).pendingMigrations,
+        ).toEqual(["004_local_persistent_sessions.sql"]);
+        await apply("004_local_persistent_sessions.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
         ).toEqual([]);

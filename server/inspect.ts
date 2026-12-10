@@ -7,6 +7,7 @@ const migrations = [
   "001_cases.sql",
   "002_platform_sessions.sql",
   "003_session_scope_audit.sql",
+  "004_local_persistent_sessions.sql",
 ] as const;
 const login = "grease-trap-prod-migrator@jenfu-platform-prod.iam";
 const role = "jenfu_grease_trap_migrator";
@@ -135,7 +136,7 @@ export async function inspectReleaseDatabase(client: PoolClient) {
       }>(`SELECT
         (SELECT count(*)::int FROM information_schema.columns
           WHERE table_schema='grease_trap_core' AND table_name='sessions'
-          AND column_name IN ('session_mode','case_access','identity_source','identity_issuer')) AS column_count,
+          AND column_name IN ('session_mode','case_access','identity_source','identity_issuer','persistence_mode')) AS column_count,
         to_regclass('grease_trap_core.case_activity') IS NOT NULL AS audit_table,
         (SELECT count(*)::int FROM pg_catalog.pg_trigger t
           WHERE t.tgrelid='grease_trap_core.cases'::regclass
@@ -145,12 +146,14 @@ export async function inspectReleaseDatabase(client: PoolClient) {
             to_regclass('grease_trap_core.case_activity'),'INSERT')
           ELSE false END AS audit_insert`)
     ).rows[0];
-    const applied = ledger.length === migrations.length;
+    const scopeApplied = ledger.length >= 3;
+    const persistentSessionsApplied = ledger.length === migrations.length;
     if (
-      schema.column_count !== (applied ? 4 : 0) ||
-      schema.audit_table !== applied ||
-      schema.audit_trigger_count !== (applied ? 1 : 0) ||
-      schema.audit_insert !== applied
+      schema.column_count !==
+        (persistentSessionsApplied ? 5 : scopeApplied ? 4 : 0) ||
+      schema.audit_table !== scopeApplied ||
+      schema.audit_trigger_count !== (scopeApplied ? 1 : 0) ||
+      schema.audit_insert !== scopeApplied
     )
       throw new Error("GREASE_INSPECT_SCHEMA_LEDGER_DRIFT");
     return {

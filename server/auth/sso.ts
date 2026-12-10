@@ -59,9 +59,43 @@ const localAssertion = z.strictObject({
   sourceSessionExpiresAt: date,
   authorization: assertion.shape.authorization,
 });
+const localAssertionV2 = localAssertion.extend({
+  contractVersion: z.literal("jenfu.local-host-handoff.v2"),
+  sourceSessionExpiresAt: z.null(),
+  sessionPolicy: z.strictObject({
+    policyVersion: z.literal("jenfu.local-session-policy.v1"),
+    persistence: z.literal("local-unbounded"),
+  }),
+});
+const localGoogleAssertion = z.strictObject({
+  contractVersion: z.literal("jenfu.local-google-handoff.v1"),
+  issuer: z.string(),
+  audience: z.literal(clientId),
+  source: z.literal("google"),
+  identity: assertion.shape.identity,
+  mappingRevision: z.string().regex(/^[1-9][0-9]*$/),
+  authState: assertion.shape.authState,
+  authenticatedAt: date,
+  issuedAt: date,
+  expiresAt: date,
+  sourceSessionExpiresAt: z.null(),
+  sessionPolicy: z.strictObject({
+    policyVersion: z.literal("jenfu.local-session-policy.v1"),
+    persistence: z.literal("local-unbounded"),
+  }),
+  googleProof: z.strictObject({
+    email: z.email().max(320),
+    emailVerified: z.literal(true),
+    signInProvider: z.literal("google.com"),
+    secondFactor: z.literal("totp").nullable(),
+  }),
+  authorization: assertion.shape.authorization,
+});
 export type Handoff =
   | z.infer<typeof assertion>
-  | z.infer<typeof localAssertion>;
+  | z.infer<typeof localAssertion>
+  | z.infer<typeof localAssertionV2>
+  | z.infer<typeof localGoogleAssertion>;
 export interface SsoConfig {
   appOrigin: string;
   platformOrigin: string;
@@ -190,13 +224,31 @@ export function validateHandoff(
     typeof input === "object" &&
     input !== null &&
     "contractVersion" in input &&
-    input.contractVersion === "jenfu.local-host-handoff.v1";
+    (input.contractVersion === "jenfu.local-host-handoff.v1" ||
+      input.contractVersion === "jenfu.local-host-handoff.v2" ||
+      input.contractVersion === "jenfu.local-google-handoff.v1");
+  const localGoogle =
+    local &&
+    (input as { contractVersion: string }).contractVersion ===
+      "jenfu.local-google-handoff.v1";
   if (
     local &&
-    (config.local?.mode !== "integrated" || !config.local.testIdentityIssuer)
+    (config.local?.mode !== "integrated" ||
+      (!localGoogle && !config.local.testIdentityIssuer) ||
+      (localGoogle && !config.identityIssuer))
   )
     throw new Error("Local handoff disabled");
-  const result = local ? localAssertion.parse(input) : assertion.parse(input);
+  const persistentPolicy =
+    local &&
+    (input as { contractVersion: string }).contractVersion !==
+      "jenfu.local-host-handoff.v1";
+  const result = localGoogle
+    ? localGoogleAssertion.parse(input)
+    : persistentPolicy
+      ? localAssertionV2.parse(input)
+      : local
+        ? localAssertion.parse(input)
+        : assertion.parse(input);
   const authenticated = Date.parse(
     "authenticatedAt" in result
       ? result.authenticatedAt
@@ -207,13 +259,18 @@ export function validateHandoff(
   if (
     result.issuer !== config.platformOrigin + "/api/sso" ||
     result.identity.identityIssuer !==
-      (local ? config.local?.testIdentityIssuer : config.identityIssuer) ||
+      (localGoogle
+        ? config.identityIssuer
+        : local
+          ? config.local?.testIdentityIssuer
+          : config.identityIssuer) ||
     issued > now + 60000 ||
     authenticated > Math.min(issued, now) + 60000 ||
     expiry <= now ||
     expiry <= issued ||
     expiry > issued + 60000 ||
-    expiry > Date.parse(result.sourceSessionExpiresAt) ||
+    (!persistentPolicy &&
+      expiry > Date.parse(result.sourceSessionExpiresAt!)) ||
     (result.authState.revokedBefore &&
       authenticated <= Date.parse(result.authState.revokedBefore))
   ) {

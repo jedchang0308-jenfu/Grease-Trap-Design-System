@@ -18,6 +18,10 @@ const checksums = [
     "003_session_scope_audit.sql",
     "7f0ea72432ffefcb5d2f91497874780da4e74d8328c9b80447bd679f36eb24b6",
   ],
+  [
+    "004_local_persistent_sessions.sql",
+    "16bf487578b873b71efce6f6bbc555da4bf54bc36c75fa596492fb865d9b2b3a",
+  ],
 ].map(([name, sha256]) => ({ name, sha256 }));
 const target = {
   database: "jenfu_prod",
@@ -52,16 +56,16 @@ const contracts = [
   orgmaster_usage: true,
   public_execute: false,
 }));
-function fixture(applied = false) {
+function fixture(applied = 2) {
   const data = {
     target: { ...target },
-    ledger: structuredClone(checksums.slice(0, applied ? 3 : 2)),
+    ledger: structuredClone(checksums.slice(0, applied)),
     contracts: structuredClone(contracts),
     schema: {
-      column_count: applied ? 4 : 0,
-      audit_table: applied,
-      audit_trigger_count: applied ? 1 : 0,
-      audit_insert: applied,
+      column_count: applied >= 4 ? 5 : applied >= 3 ? 4 : 0,
+      audit_table: applied >= 3,
+      audit_trigger_count: applied >= 3 ? 1 : 0,
+      audit_insert: applied >= 3,
     },
   };
   const query = vi.fn(async (sql: string) => {
@@ -93,15 +97,15 @@ it("admits only the existing production migration job, without local or service 
     );
 });
 
-it.each([false, true])(
-  "inspects a legal migration prefix (003 applied=%s), always rolling back",
-  async (applied) => {
-    const f = fixture(applied);
+it.each([2, 3, 4])(
+  "inspects a legal migration prefix (migration count=%s), always rolling back",
+  async (migrationCount) => {
+    const f = fixture(migrationCount);
     const result = await inspectReleaseDatabase(f.client);
     expect(result.readOnly).toBe(true);
     expect(result.releaseAuthority).toBe(false);
     expect(result.pendingMigrations).toEqual(
-      applied ? [] : ["003_session_scope_audit.sql"],
+      checksums.slice(migrationCount).map((row) => row.name),
     );
     expect(f.query.mock.calls[0][0]).toBe(
       "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",

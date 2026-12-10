@@ -46,6 +46,7 @@ export async function applyMigrations(
         "001_cases.sql",
         "002_platform_sessions.sql",
         "003_session_scope_audit.sql",
+        "004_local_persistent_sessions.sql",
       ]) {
         await applyFile(client, name, "db/migrations/" + name);
       }

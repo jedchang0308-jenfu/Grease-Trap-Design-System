@@ -24,6 +24,8 @@ import {
   endSession,
   localLogin,
   httpError,
+  localPersistentCookieSeconds,
+  localSessionPolicyVersion,
   sessionActor,
   transaction,
 } from "./auth/session";
@@ -164,7 +166,7 @@ export function createApp(
             tx.verifier,
           );
           const session = await transaction(pool, (db) =>
-            createSession(db, proof, token),
+            createSession(db, proof, token, Boolean(config.local)),
           );
           res.setHeader("Set-Cookie", [
             clear,
@@ -191,14 +193,34 @@ export function createApp(
       }
       if (path === "/api/auth/session" && method === "GET") {
         res.setHeader("X-Grease-Login-Mode", mode);
+        const actor = await transaction(pool, (db) =>
+          sessionActor(db, token, mode),
+        );
+        if (actor.persistenceMode === "local-unbounded")
+          res.setHeader(
+            "Set-Cookie",
+            cookie(sessionCookie, token, localPersistentCookieSeconds),
+          );
         return json(res, 200, {
-          actor: await transaction(pool, (db) => sessionActor(db, token, mode)),
+          actor,
+          session: {
+            expiresAt: actor.expiresAt,
+            persistence: actor.persistenceMode,
+            ...(actor.persistenceMode === "local-unbounded"
+              ? { policyVersion: localSessionPolicyVersion }
+              : {}),
+          },
         });
       }
       if (/^\/api\/cases(?:\/|$)/.test(path)) {
         const body = method === "GET" ? undefined : await bodyOf(req);
         const value = await transaction(pool, async (client) => {
           const actor = await sessionActor(client, token, mode);
+          if (actor.persistenceMode === "local-unbounded")
+            res.setHeader(
+              "Set-Cookie",
+              cookie(sessionCookie, token, localPersistentCookieSeconds),
+            );
           return routeCaseRequest({
             client,
             actor,
