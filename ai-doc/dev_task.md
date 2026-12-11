@@ -1,6 +1,8 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
-- **2026-12-11 DEV-038 共用 SSO 消費端**：現役 e3ea4fd 與中央隔離 handler 已通過 Portal「其他」原始點擊、session／清單／同一案件／書籤，原始點擊實測 1／1／0，單筆 2023 ms。App 後續讀回上游 SQL／HTTP 為零。正式七天請求樣本為零。配對服務 callback 14870、fixture 與證據見 [交接紀錄](reports/DEV-038-shared-sso-20261211.md)；換碼前撤回與雙來源自然到期的活碼摘要比較已通過；其他 App（FMS）自然到期時油脂活碼仍可回原案亦已通過；零資格自然到期拒絕及原生恢復、無資格初始入口不發碼亦已通過；合成 provider 停用拒絕／恢復已通過；中央人員管理停用證據另列未驗。隔離route A/B兩組舊各0/3（觀察截止）、新各3/3，點擊至案件可用中位數3.129／2.851秒；另留舊產品token自然逾時一筆，不作正式速度結論。
+- **2026-12-12 DEV-038 正式登出相容修正已發布**：來源 1d33d08、PR #12、revision grease-trap-prod-logout-1d33d08 承接 100%，兩套 CI 成功。正式登出 303 → session 401；合法 /cases/new 書籤正常 SSO 回返後 session 200。更正：該路徑是建立頁，正式可見清單為空，已保存案件資料讀回仍無樣本；隔離真保存案件及同案書籤已通過，不混稱正式 PASS。發布／範圍更正、封存索引位置與完整 SHA-256 集中於[既有 DEV-038 交接報告](reports/DEV-038-shared-sso-20261211.md#production-logout-20261212)。
+
+- **2026-12-11 DEV-038 共用 SSO 消費端**：當輪 e3ea4fd 與中央隔離 handler 已通過 Portal「其他」原始點擊、session／清單／同一案件／書籤，原始點擊實測 1／1／0，單筆 2023 ms。App 後續讀回上游 SQL／HTTP 為零。正式七天請求樣本為零。配對服務 callback 14870、fixture 與證據見 [交接紀錄](reports/DEV-038-shared-sso-20261211.md)；換碼前撤回與雙來源自然到期的活碼摘要比較已通過；其他 App（FMS）自然到期時油脂活碼仍可回原案亦已通過；零資格自然到期拒絕及原生恢復、無資格初始入口不發碼亦已通過；合成 provider 停用拒絕／恢復已通過；中央人員管理停用證據另列未驗。隔離route A/B兩組舊各0/3（觀察截止）、新各3/3，點擊至案件可用中位數3.129／2.851秒；另留舊產品token自然逾時一筆，不作正式速度結論。
 
 - **2026-12-07 DEV-038 舊日常 JSON 相容匯入**：正常 local:import-json 預設dryrun／明確apply綁來源SHA；local003前向兼容舊號、不改001。完整raw/provenance與schema1.0簽發快照/原hash保留，readonly preview不冒原PDF或export時間。真來源33cases/9reports唯讀驗證與22focused、disposable native3項已PASS；daily dryrun33/9寫入0，實際apply與UI讀回尚待候選CI/主控順序，未當完成。
 
@@ -16,7 +18,8 @@
 
 ## 總任務清單
 
-- ◐ DEV-038 [交付點] [三系統正式發布完成／具資格同仁操作待驗] 油脂截留器計算系統接入 Jenfu Platform
+- ◐ DEV-038 [交付點] [正式登出／合法書籤通過；正式已保存案件無樣本] 油脂截留器計算系統接入 Jenfu Platform
+  - **2026-12-12 發布與範圍校正**：1d33d08 已正式承接 100%，登出／登入回返通過；/cases/new 不計作保存案件資料，隔離真案件 PASS 保留。唯一發布結果、收據位置與 SHA-256 見[共用 SSO 交接結論](reports/DEV-038-shared-sso-20261211.md#production-logout-20261212)。
   - **2026-12-04 發布前置 follow-up**：PR #5 已正常合併，使用者解除發布限制但正式啟用仍等主控整體 QA 閉合。fresh 既有 CLI 證明正式 service／revision／digest／migration job 未漂移，ADC invalid_rapt 的原失敗保留，不混為 CLI 失效。現役映像只支援 migrate，不能作唯讀診斷；本 follow-up 在正常 artifact 加入綁既有 job／IAM login／資料庫、明確 READ ONLY 及 metadata-only 輸出的 inspect，保留 migrate／serve 行為。容量 qualification 已由原執行器驗 checksum／結構及168小時期限，仍需本次新映像綁定與 fresh shape admission；未重跑演練、未把舊 benchmark 當本次完整 admission。source／CI 與正式執行證據分開，步驟見 SPEC-004。
   - **2026-12-04 舊交接因果補驗通過**：受測 HEAD `5239edb6`，兩份交接各自正常建立獨立合成 Portal session；Platform 唯讀 ledger 與來源 session 證明兩者同時 active、未消耗、未撤銷、來源互異，正常交換正控制使用第三個 context。Org 正常撤回及恢復均 ACK／pending0，第一份在撤回後、第二份在恢復後取得實際交換400，距各自精確到期尚餘44.994／33.012秒；舊 session、案件 GET、有效 CAS 寫入均401，恢復後新登入讀／保存／讀成功。沿用原案181值與歷史，未另建案件，observer 17項皆通過並正常登出、exit0。產品及 DB coverage hash 前後相同。私有 `synthetic-r2-causality-completed-20261204.json` 串接三 owner 原始收據；提前檢查完成結果的工具首敗保留，讀回成功後只重送完成訊號，未重送業務寫入。原同 source session 導致第一份 code 被取代的因果缺口與收據保留，不能回填原輪通過。
   - **2026-12-04 中央合成 HTTP 基準**：原 PR #5 的正常 Portal PKCE／HTTP 已用 Org 正常授予的合成人物完成新建、計算保存報告、封存、重算新版本與歷史報告讀回。五段操作共本地 SQL 184、上游 SQL／HTTP 0，窗前後相同 worker 的正常登入正控制各為有效資格1／auth-state1／成功交換1；DB helper／trigger 來源 hash 前後相同。原生產品未變。另行追加的 PG runtime 統計窗在 before 讀到 track_functions=none，保留首敗且未執行其業務段，不記為 nested 統計通過。後續撤回／恢復已由 Org 唯一 writer 正常完成，因果補驗見本節最新結果；工具補上舊 session 案件 GET 401 及明示既有成功 fixture 的分段載入，避免因工具補檢而改寫原案或混用來源。

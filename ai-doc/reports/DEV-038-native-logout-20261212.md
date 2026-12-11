@@ -1,6 +1,8 @@
 # DEV-038 原生登出 403 相容修正
 
-正式現役 grease-trap-prod-00002-5v6（e3ea4fd，image sha256:076dbbd9…）的頁面送 no-referrer，但 POST 要求 Origin 精確等於 App origin。2026-12-12 Edge 原生表單首敗為403，原session仍200；未清cookie或登出其他站。
+正式發布已完成；最終 serving、正式 /cases/new 範圍更正、隔離真案件與封存索引／雜湊，集中於[既有 DEV-038 交接報告](DEV-038-shared-sso-20261211.md#production-logout-20261212)。以下保留修正與發布前驗證歷程。
+
+修正前正式版本 grease-trap-prod-00002-5v6（e3ea4fd，image sha256:076dbbd9…）的頁面送 no-referrer，但 POST 要求 Origin 精確等於 App origin。2026-12-12 Edge 原生表單首敗為403，原session仍200；未清cookie或登出其他站。
 
 隔離環境沿相同現役來源、真實UI表單與PostgreSQL重現：瀏覽器自動送 Origin: null，登出403，兩個同人的session皆200。只重用已合併342d2ae的 same-origin header 後，原生表單自動送正確Origin、登出303、本session401、另一session200，原案書籤正常登入後回同案且API200。跨來源原生表單仍403，session保持；沒有手送Origin或弱化guard。
 
