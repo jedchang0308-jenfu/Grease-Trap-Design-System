@@ -9,3 +9,5 @@
 現役映像內dist-server/main.js與此e3來源的修正前重建位元組完全相同，SHA256 ed3f9d58b404762f58e99e038cc0736a4e29827460d95b4a0dc1f690e85e6199。修正產物須核對僅替換這一個policy literal，映像沿現役immutable base保留Node／依賴／前端／DB檔。依既有candidate CI、官方來源與Docker／Cloud Run發布方式交付，不將未發布主線runtime夾帶上線。
 
 原始收據保留於主驗收工作樹60ca的tmp/dev038-native-logout-red2.json、dev038-native-logout-green2.json、dev038-native-logout-full.json與dev038-serving-build-bytecheck.json；正式first-failure由Platform的formal-owner-readbacks保留。正式重驗須等前提更新後重載現有Edge頁面，再按正常單站登出、同案書籤與SSO返回原案，保留Portal與其他站登入。
+
+維護head第一次workflow_dispatch 48834037243在既有platform-cases.pg.test.ts格式未通過（lint與typecheck成功），只沿相同Prettier整理該測試檔再跑原CI，不改gate或runtime。此失敗與正式／隔離產品首敗分列保留。
