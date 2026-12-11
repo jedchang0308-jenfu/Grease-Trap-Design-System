@@ -1,6 +1,6 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
-- **2026-12-11 DEV-038 共用 SSO 消費端**：現役 e3ea4fd 的隔離瀏覽器已驗 session／清單／既有案件／書籤與失效身分拒絕，建立 session 資格與 Principal 各讀一次，後續案件讀取上游 SQL／HTTP 為零。正式七天請求樣本為零。配對服務 callback 14870、fixture 與共用瀏覽器入口見 [交接紀錄](reports/DEV-038-shared-sso-20261211.md)；Platform 正式型 handler 整鏈、授權變動與改前後速度分組仍待配對。
+- **2026-12-11 DEV-038 共用 SSO 消費端**：現役 e3ea4fd 與中央隔離 handler 已通過 Portal「其他」原始點擊、session／清單／同一案件／書籤，原始點擊實測 1／1／0，單筆 2023 ms。App 後續讀回上游 SQL／HTTP 為零。正式七天請求樣本為零。配對服務 callback 14870、fixture 與證據見 [交接紀錄](reports/DEV-038-shared-sso-20261211.md)；換碼前授權變動、其他 App 獨立變動及改前後速度分組仍待閉合。
 
 - **2026-12-07 DEV-038 舊日常 JSON 相容匯入**：正常 local:import-json 預設dryrun／明確apply綁來源SHA；local003前向兼容舊號、不改001。完整raw/provenance與schema1.0簽發快照/原hash保留，readonly preview不冒原PDF或export時間。真來源33cases/9reports唯讀驗證與22focused、disposable native3項已PASS；daily dryrun33/9寫入0，實際apply與UI讀回尚待候選CI/主控順序，未當完成。
 

@@ -28,6 +28,10 @@ App 固定 http://127.0.0.1:14870，client 為 grease-trap，callback 為 http:/
 
 接入中央 PG 65080 後，基線 PG 58386 已正常停止且讀回 port 已釋放，資料檔保留。中央配對 App PID 23368／14870 持續保留，等待剩餘驗收，owner 為本對話。
 
+後續協調工具斷線後重新查核，原 App PID 23368 與 broker PID 14532 均已不存在，14860 讀回連線失敗。上述保留中的程序狀態已失效。業務案件收據與各輪證據仍在原檔案，恢復需以協調者重新確認的 DB／broker 綁定為準。
+
+主控重連確認同一 PG 65080 仍可連後，油脂現役來源程序已恢復為 PID 32036／14870。匿名 session 401 讀回通過，trace 為 tmp/paired-trace-32036.jsonl。原案件與已通過的行為證據沿用。
+
 12/04 既有隔離案件 a59d2e70-f899-4d9e-b940-ea7d3eaf4f21 的收據在 C:/Users/user/.codex/worktrees/1857/Grease-Trap-Design-System/output/local-data/dev021-combination/observer-created-case-1796362559439-19064.json，須搭配原資料庫。中央整合庫若保留該資料，可直接引用。
 
 匿名 preflight 已通過 session／cases 401、start 303、精確 client／callback／S256，服務退出成功。啟動後 stdout 回傳 PID、origin 與 trace 路徑，不輸出 token、cookie 或 code。IPC 傳 stop 可正常關閉 App 與 pool。
@@ -44,7 +48,11 @@ App 固定 http://127.0.0.1:14870，client 為 grease-trap，callback 為 http:/
 
 Portal 首頁回 200、JS 資源回 200，但畫面停在「正在確認登入狀態…」，未觀察到 /api/auth/me，HMR WebSocket 回 502。原生「其他」點入仍待 Platform 修正前端載入。10:58:12Z 的下一輪因共用身分在 authorize 回 principal_not_active／403 而停止，未計入速度分母。協調者持續保留 PG 並處理前端。
 
-待 Platform 整合協調者提供正式型 handler 入口及中央隔離身分後，配對正常 Portal 點入、每案新碼的撤回／停用／期限／本 App 版本變動、無資格發碼拒絕、僅其他 App 變動。Platform 發碼／換碼／全清單 1/1/0 與 SQL 底層計畫由 Platform／OrgMaster 同窗記錄，Portal 目錄另計。
+Platform 以同一資料庫接替 broker，READY 時間為 11:23:39Z。11:25:48Z 那輪原生登入與同案書籤通過，量得發碼目標查詢 1、換碼目標查詢 1、SSO 全清單 0。App 登入連結點入至案件可用單筆 2418 ms。最後一次資格查詢之後的 trace 包含本地 session 完成與後續業務讀回，共 36 次本地 SQL，上游 SQL／HTTP 與新增資格讀取均為零。收據 tmp/dev038-central-browser-2026-12-11T11-25-48-962Z.json、tmp/dev038-central-postlogin-counts.json。此輪 production Portal HTML 已接替，但多個 /_next/static/ 資源為 404，「其他」點入仍待修正。2418 ms 僅屬已有合成 Portal session、從 App 登入連結發起的個別觀測，尚無完整 Portal 點入或 Google 組的改前後速度比較。
+
+104 與 production UI 資產接替完成後，11:48:37Z 那輪原始 Portal 點擊通過。地圖回 grease-trap available，點「其他」的真實連結依序走 launch 307、start 303、authorize 303、callback 303，前端由 / 返回 /cases，讀同一案件。session／清單／明細 200、Principal 與案件一致，點擊至案件可用 2023 ms。該次目標發碼／換碼／SSO 全清單增量為 1／1／0，瀏覽器 console 無錯誤。收據 tmp/dev038-central-browser-2026-12-11T11-48-37-204Z.json。這輪只補受影響的原始點擊，沿用已通過的書籤結果。
+
+正式型 handler 的正常 Portal 點入、App session、原案件與書籤已完成。仍待協調者安排每案新碼的撤回／停用／期限／本 App 版本變動、無資格發碼拒絕、僅其他 App 變動。原始點擊的 1/1/0 已實測，SQL 底層計畫由 Platform／OrgMaster 記錄，Portal 目錄另計。
 
 舊碼沿發碼當時的 numeric assignmentVersion 核對。新碼以 authorizationVersion 摘要核對有效權限，油脂 v5 的 assignmentVersion 應回傳換碼當下的有效數字版本，供 App reader 一致核對。管理員數字可能隨共用發布版號前進，僅其他 App 變動而摘要相同時須可換碼。
 
