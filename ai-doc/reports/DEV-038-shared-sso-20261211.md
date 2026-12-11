@@ -77,3 +77,21 @@ Platform 後續確認缺少已生效且不同於受測者的控制超管，新�
 13:13:33Z 終態讀回一般資格 retired、永久管理任用 7bd58ed2-ea71-4a45-8e9f-7e999507dd30 active、無活動交易。原生一般資格只支援 active／retired；獨立停用案例須由中央 owner 的整人停用／恢復入口執行，不能重複認列撤回。主控排整人停用與 FMS 共用一次中央變動，於兩站 App 獨立改權後執行。
 
 FMS 交叉改權唯讀觀察器已備妥 tmp/dev038-other-app-observer.mjs，未發碼。啟動後將暫存油脂 code，將不含 code 的就緒／到期狀態寫至 tmp/dev038-other-app-code-ready.json，最多 45 秒等待既有 FMS writer 完成單筆撤回；實際讀回 FMS 零筆、油脂仍一筆且摘要相同、code／source session 仍有效，才放行油脂 callback 並讀原案件。FMS owner 負責原生撤回及恢復。零資格到期準備入口 tmp/dev038-zero-qualification-expiry.mjs 使用短期一般資格、發碼前撤回管理任用、自然到期後驗零筆與換碼拒絕，再恢復管理資格及退休一般資格；尚未執行。
+
+13:22:45.667Z FMS 原生有限任用到期，油脂以同一人、同一資料庫完成另一 App 獨立變動案。FMS 設定命令 0afdcaa8-c2bd-481d-91a8-6f8133ff6945，油脂 code 於 13:22:30.873Z 發出，原定 13:23:30.873Z 到期；讀到 FMS 由一筆變零筆時，油脂仍一筆、數字版本 22 與授權摘要 2dce8565… 保持，ledger code 未消耗、來源 session 未撤銷、Principal epoch 5。實際換碼目標查詢一次，callback 303 返回 /cases，session／清單／原案件皆 200，callback 時仍餘 43.751 秒。油脂觀察器無資格寫入，FMS owner 沿原程式負責恢復及終態。收據 tmp/dev038-other-app-2026-12-11T13-20-52-579Z.json，結果 OTHER_APP_NATIVE_EXPIRY_OIL_LIVE_CODE_PASS。此為新 authorizationVersion 碼的實際行為；數字改變但 SHA 相同的案例及舊碼 numeric 相容證據另由 Platform owner 記錄，不混記本輪版本保持的觀察。
+
+13:31:27Z 零資格到期案準備一般資格成功（24445cc9-794e-49b7-bc2f-d60f85c6071f，CAS 2→3），但 14862 原生管理 revoke 在發碼前回 409 FMS_PUBLICATION_WRITER_REQUIRED，命令 8b697c48-cad1-444f-a15b-0027c865544e 讀回 COMMAND_NOT_COMMITTED。未發碼、未公開到期配對 ready 檔。恢復沿原生 revoke-user 18e80de0-be01-4196-b80a-30637412da04（CAS 3→4）。13:32:13Z 終態一般資格 retired、原永久管理任用 active、活動交易空；此輪 FAIL 保留於 tmp/dev038-zero-qualification-expiry-2026-12-11T13-31-27-507Z.json，原始 409 收據 tmp/dev038-expiry-receipt-1796995896524.json。
+
+後續只替換 task driver 的管理 writer 呼叫，重用 FMS 既有 native-control.ts 內正常 publishAfterOrgmasterPdmRevocation，再提交相同 OrgMaster 原生命令，不手設 writer GUC、不繞過 fence。該 coordinator 比較原生 FMS 權限效果，無影響不派送撤銷。tmp/dev038-native-admin-coordinated.mts 已通過同共享庫的唯讀 preflight，第一次 Windows ESM URL 載入錯誤修正為 file URL 後成功，當時沒有寫入。一般資格仍沿 14862；新輪零資格到期案另存新收據。
+
+為補實際上游錯誤與 UI 觀察，僅 task transport wrapper 追加不含 token 的 token status／errorCode trace，正常停止原 PID 32036 後以相同產品 e3ea4fd、相同資料與設定恢復。新 PID 34524、port 14870，trace tmp/paired-trace-34524.jsonl；產品 source 未改。
+
+13:34:04Z 新輪零資格自然到期案完整 PASS。一般資格 090e22bd-526f-48a9-b39c-2fd11c73bc6a（CAS 4→5）有限至 13:37:05.481Z；管理任用經既有 publication coordinator 原生撤回 651c831f-ebc6-4bf8-ae2b-c9ba893eace0。發碼 13:36:49.809Z，原定到期 13:37:49.809Z。一般資格自然到期後目標零筆，code 未消耗、未過期，source session 未撤銷且有效、Principal epoch 5，實際換碼目標讀一次，callback 303 → /login 時仍餘 42.623 秒。瀏覽器 main 實際文字為「登入未完成／請確認帳號具備本應用資格，或重新開始登入。」，未顯服務故障，session／清單／原案件 401。
+
+無資格初始入口另觀察 launch 404，start → authorize 303 → Portal /login（隔離 UI 此路徑 404），期間油脂新 code 數零。不能將最終 /login 404 誤稱 authorize 直接404，原輪路徑斷言差異已保留。本 App 的到期 callback 則明確返回自己的登入頁200與資格提示。原生恢復管理任用 7de549b6-bcf9-4fa1-a537-13b03a9d046e（新 grant b667012f-e6ed-4b9e-911b-4d4a167e9d24），退休一般資格 ce1ea1fb-4cac-4f85-994d-10667ac084eb（CAS 5→6）；新碼 session／清單／同案均200。完整收據 tmp/dev038-zero-qualification-expiry-2026-12-11T13-34-04-964Z.json。13:38:14Z 終態一般資格 retired、永久管理任用 active、活動交易空，窗口交還。
+
+實際 token trace 配對為 13:37:07.118Z 回404、13:37:43.353Z 回200，見 tmp/dev038-zero-expiry-token-readback.json。errorCode 欄為 null，原因為 observer 只選 response.error，未保留本文 code；不能推定精確錯誤碼。補件第一次對精確 errorCode 的斷言失敗，未改寫原 trace／PASS 收據，也未為此重跑已通過案例。狀態、自然到期與 UI／無新 session 證據均直接讀回。
+
+反向 FMS 觀察器上輪因 freshness guard 未發碼，未認列通過；主控確認 watcher 已於13:39:01Z 啟動後，只授予一般油脂資格52a17057-6d71-443e-9cd1-7c4512033d14（CAS6→7），保留永久管理任用。期限13:42:07.094Z，油脂摘要1b67163f…隨自然到期還原ad61c987…，數字版本25與管理任用不變。FMS自有新碼於13:41:53.697Z發出，後續FMS owner收據other-app-independence-1796996531679.json為PASS、1/1/0、原/payables資料讀回。油脂僅提供原生任期，未交換認證材料。
+
+原生退休命令521ec027-eb35-4d48-967a-d08b2c2b0e5b（CAS7→8）完成。油脂收據tmp/dev038-fms-reciprocal-boundary-1796996538467.json，13:42:45Z終態一般資格retired、永久管理任用b667012f-e6ed-4b9e-911b-4d4a167e9d24 active、活動交易空，窗口已交還。待Platform接替broker提供provider disabled控制；該合成provider consumer驗證與中央人員管理停用分列，不把兩者混稱。
