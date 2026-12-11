@@ -56,8 +56,24 @@ Platform 以同一資料庫接替 broker，READY 時間為 11:23:39Z。11:25:48Z
 
 11:53:18Z mutation preflight 讀回受測者僅有一筆 active 油脂 App 管理任用，無一般資格，且共享未終結交易為空。11:55:09Z 撤回案已暫存新碼並經 ledger 唯讀核對未消耗、未到期，但原生控制器於建立控制者 session 前回 409／DEV070_PLATFORM_OWNER_EPOCH_FIXTURE_REQUIRED，未送出目標撤回。目標 grant ID 與 active 狀態保持，最新交易檢查為空，未認列拒絕案通過。收據 tmp/dev038-mutation-2026-12-11T11-55-09-795Z.json；主控將窗口交還 OrgMaster／FMS，Platform 已恢復控制 actor epoch，待穩定讀回及窗口歸還後使用新 code 重驗。
 
-Platform 後續確認缺少已生效且不同於受測者的控制超管，新增控制者的安全狀態與管理 session 完成步驟受自動核准限制。這是五案負向驗收目前的阻塞，未以受測者本人的管理身分替代。需由主控處理該控制身分前提後，重開第一個撤回／拒絕／恢復窗口。正常 Portal、原案件、書籤與實測 1/1/0 的證據可沿用。消費端採現役來源，本次 PR 為驗收入口及紀錄，整項 DEV-038 尚未驗收完成。
+Platform 後續確認缺少已生效且不同於受測者的控制超管，新增控制者的安全狀態與管理 session 完成步驟受自動核准限制。這曾使五案負向驗收阻塞，後續已由 Platform 恢復控制器，未以受測者本人的管理身分替代。需由主控處理該控制身分前提後，重開第一個撤回／拒絕／恢復窗口。正常 Portal、原案件、書籤與實測 1/1/0 的證據可沿用。消費端採現役來源，本次 PR 為驗收入口及紀錄，整項 DEV-038 尚未驗收完成。
+
+控制器前置修復並由主控歸還窗口後，12:13:26Z 的撤回案完成原生 revoke 與恢復。舊 code 經 ledger 核對未消耗、未到期，撤回後 callback 303 → /login，當時仍餘 53.391 秒，該新 context 的 session／清單／原案件均 401。恢復命令 applied，資格讀回一筆，無活動交易。原腳本另因無資格發碼導向路徑預期錯誤而整體標 FAIL，首敗保留；僅針對本窗口要求的撤回／拒絕／恢復，以機械斷言核對原收據後認列 PASS，沒有重寫原結果或重送命令。核對收據 tmp/dev038-revoke-before-exchange-result.json 引用原始 tmp/dev038-mutation-2026-12-11T12-13-26-817Z.json。
+
+12:17:04Z 原生 revoke→grant 的端到端舊碼拒絕與新碼正控制通過，但未獨立證明版本摘要比較。以原生 revoke→grant 在換碼前恢復有效資格，數字版本 14→16、授權摘要改變，Principal epoch 5 保持。舊碼 callback 303 → /login 時仍餘 18.686 秒，session／清單／原案件均 401；新 code 正控制讀同一案件，三者均 200。收據 tmp/dev038-mutation-2026-12-11T12-17-04-342Z.json。Ledger 後續讀回 consumed_at=12:17:22.514Z，早於 callback 約 12:17:48.355Z，碼在撤回時已作廢；版本比較案例仍待完成，原始腳本的 VERSION_BEFORE_EXCHANGE_PASS 標籤只支持端到端觀察。因果補件 tmp/dev038-version-causality.json 保留原碼的實際 ledger。當時期限控制器尚未就緒；後續已補一般資格期限入口，停用與其他 App 變動仍待安排。
+
+控制器後續已增加既有原生一般資格 writer 的 grant-user／revoke-user 與期限參數。雙來源自然到期案在準備 grant-user 階段遭 statement timeout，409 收據對命令 537bf910-a2e7-4ce0-ad93-eb01795a09de 讀回 found=false；尚未進入發碼階段。額外復原呼叫回 USER_QUALIFICATION_MISSING，首敗與額外失敗都保留。12:28:15Z 終態讀回一般資格空、永久管理任用 7bd58ed2-ea71-4a45-8e9f-7e999507dd30 仍 active、無未終結交易。窗口已交回主控供 OrgMaster 108／109，沒有重送 grant-user。索引 tmp/dev038-natural-expiry-first-failure.json 連至兩份原生控制器收據與終態讀回。
+
+108／109 後，由主控再次分配唯一油脂窗口，13:10:18Z 那輪雙來源案完整 PASS。原生一般資格命令 48096d03-1f3d-4c9b-9124-655a94221078 讀回 found=true、CAS revision 0，期限 13:12:18.878Z。保留永久管理任用，於 13:12:03.725Z 發碼；一般資格自然到期後，目標仍有效一筆、數字版本保持 21，摘要由 e3cec93b… 改回 2dce8565…。13:12:19.382Z 的 ledger 證明 code 未消耗、未過期，來源 session 未撤銷且仍有效，Principal epoch 5。實際換碼目標讀取一次後 callback 303 → /login，仍餘 42.870 秒，該新 context 的 session／清單／原案件皆 401。此案獨立證明活碼版本摘要比較，與先前撤回造成 code 提前作廢的結果分列。
+
+原生 revoke-user 命令 709687d6-b8b6-4a50-9c68-a1782810f75b 讀回 found=true、CAS revision 1，將一般資格退休。管理任用保持，摘要還原至原值；新碼同案正控制 session／清單／明細均 200。完整收據 tmp/dev038-natural-expiry-2026-12-11T13-10-18-246Z.json。此輪雙來源案到期後仍有管理資格，不能替代「到期後資格為零」案例；停用、零資格自然到期及其他 App 獨立變動仍待完成。
 
 舊碼沿發碼當時的 numeric assignmentVersion 核對。新碼以 authorizationVersion 摘要核對有效權限，油脂 v5 的 assignmentVersion 應回傳換碼當下的有效數字版本，供 App reader 一致核對。管理員數字可能隨共用發布版號前進，僅其他 App 變動而摘要相同時須可換碼。
 
 2026-12-04 17:20 至 2026-12-11 17:20 台北的 Cloud Run request log 存在性查詢回空陣列，正式樣本數為零。隔離改前／改後需各分已有 Portal session 與經 Google 兩組。仍缺完整端到端樣本，正式速度待自然流量。
+
+主控後續以正式 control/active.json 與 Cloud Run 核對改前 Platform 為 ab115aefc458d7a6d9bdf06f5410b481fcbd8e2e、revision jenfu-platform-prod-4b7f2ab0d214、image sha256:54d92c8ba7940ca37ce94bb1fa018bc0c33b8edda596f2adfc7273c33d8e08e9、release PLATFORM-20261210080630002（FINALIZED／RELEASED）。本任務將該 Git 原碼解出至 tmp/dev038-platform-before，壓縮檔 2,608,174 bytes，沿共用既有依賴；未啟動、未 build、未連共享庫。已準備同一合成 HTTP transport wrapper 的舊產品模組入口 dev038-before-broker.ts，靜態相對 import 路徑齊備，尚未執行。後續沿 Platform 共用舊版 broker 採樣，以同一油脂 e3ea4fd／同案比較。若使用現有依賴或目前 schema，結果須標為該固定環境中的 Platform 原碼路徑比較，與正式容器及完整改版前狀態分別註明。
+
+13:13:33Z 終態讀回一般資格 retired、永久管理任用 7bd58ed2-ea71-4a45-8e9f-7e999507dd30 active、無活動交易。原生一般資格只支援 active／retired；獨立停用案例須由中央 owner 的整人停用／恢復入口執行，不能重複認列撤回。主控排整人停用與 FMS 共用一次中央變動，於兩站 App 獨立改權後執行。
+
+FMS 交叉改權唯讀觀察器已備妥 tmp/dev038-other-app-observer.mjs，未發碼。啟動後將暫存油脂 code，將不含 code 的就緒／到期狀態寫至 tmp/dev038-other-app-code-ready.json，最多 45 秒等待既有 FMS writer 完成單筆撤回；實際讀回 FMS 零筆、油脂仍一筆且摘要相同、code／source session 仍有效，才放行油脂 callback 並讀原案件。FMS owner 負責原生撤回及恢復。零資格到期準備入口 tmp/dev038-zero-qualification-expiry.mjs 使用短期一般資格、發碼前撤回管理任用、自然到期後驗零筆與換碼拒絕，再恢復管理資格及退休一般資格；尚未執行。
