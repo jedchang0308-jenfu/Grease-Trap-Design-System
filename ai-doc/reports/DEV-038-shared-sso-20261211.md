@@ -1,5 +1,20 @@
 # DEV-038 共用 SSO 消費端驗收
 
+
+## 目前驗收狀態（台北 22:11）
+
+| 範圍 | 實際結果與證據 |
+| --- | --- |
+| Portal「其他」到原案件、session、合法書籤 | PASS；現役油脂 e3ea4fd，Portal 原始點擊 1/1/0，單筆 2023 ms，不作改前後速度結論 |
+| 換碼前撤回 | PASS；原生撤回／拒絕／恢復；code 可能在撤回時提前作廢，與摘要比較分列 |
+| 有效資格仍存在但摘要改變 | PASS；雙來源中一般資格自然到期，活碼未耗／未過期、管理資格仍有效，換碼讀一次後拒絕 |
+| 唯一資格自然到期、無資格入口 | PASS；活碼到期前換碼404、登入資格提示、API皆401；無資格入口不發新碼；原生恢復後同案200 |
+| 另一 App 獨立變動 | PASS；FMS自然到期而油脂活碼仍回原案；反向油脂一般資格到期也已供FMS驗到1/1/0與/payables |
+| provider disabled／中央人員停用 | 合成provider停用／拒絕／恢復PASS；中央人員管理停用另列，尚無實跑證據 |
+| 改前後速度 | 同資料route A/B已完成：舊兩組各0/3（觀察截止），新各3/3、點擊中位數3.129／2.851秒；另有舊產品token自然逾時一筆；正式七天自然樣本0 |
+
+目前 App PID34524、port14870；PG65080保留原案件cb2b7739-9938-4fc9-bf61-823776d3fc1c。下列為逐輪歷史，舊程序與待驗敘述依本表及最後收據更新。所有PASS屬隔離正式型handler＋現役產品來源，未宣稱真人正式驗收。
+
 ## 版本與本輪結果
 
 2026-12-11 現役 Cloud Run 為 grease-trap-prod-00002-5v6，流量 100%，映像摘要為 sha256:076dbbd9c247ff5e9d0ed2147e82f9a42c1f461b17e9440895aebf6323c13ca7。既有發布紀錄綁定來源 e3ea4fd5ed84f9a6d15ecf49be4f123ce04228b0。本次從該 Git 來源解出隔離 App，沿原 migration 001、002 建置並驗證。
@@ -38,7 +53,7 @@ App 固定 http://127.0.0.1:14870，client 為 grease-trap，callback 為 http:/
 
 瀏覽器測試入口為 scripts/dev038-browser-readback.mjs。verifyGreasePortalLaunch 接 portalPage、appOrigin、caseId、expectedActorId，使用正常已登入 Portal 頁面展開「其他」、點擊 App popup，核對 start／authorize／callback、/cases、清單與同一案件。verifyGreaseBookmark 接同名參數中的 page，使用尚無 App session 的 browser context，核對 callback 返回原案件。readGreaseFixtureId 可載入既有 observer 收據。每個 context 保留原 Portal 資格，App cookie 只在瀏覽器記憶體。
 
-## 待完成的配對與速度
+## 配對歷程、首敗與速度準備
 
 18:33:50 台北的中央 READY 綁定保留於 PG port 65080、dev014_27aa94b27c3c4f018245。油脂現役來源 runtime 於 port 14870 啟動，PID 23368。邏輯 Portal 為 https://portal.example.invalid，傳輸為 loopback 14860，issuer 為 https://securetoken.google.com/isolated-native-project。實際資格 reader 已以油脂 runtime role 讀回版本 6。
 
@@ -95,3 +110,32 @@ FMS 交叉改權唯讀觀察器已備妥 tmp/dev038-other-app-observer.mjs，未
 反向 FMS 觀察器上輪因 freshness guard 未發碼，未認列通過；主控確認 watcher 已於13:39:01Z 啟動後，只授予一般油脂資格52a17057-6d71-443e-9cd1-7c4512033d14（CAS6→7），保留永久管理任用。期限13:42:07.094Z，油脂摘要1b67163f…隨自然到期還原ad61c987…，數字版本25與管理任用不變。FMS自有新碼於13:41:53.697Z發出，後續FMS owner收據other-app-independence-1796996531679.json為PASS、1/1/0、原/payables資料讀回。油脂僅提供原生任期，未交換認證材料。
 
 原生退休命令521ec027-eb35-4d48-967a-d08b2c2b0e5b（CAS7→8）完成。油脂收據tmp/dev038-fms-reciprocal-boundary-1796996538467.json，13:42:45Z終態一般資格retired、永久管理任用b667012f-e6ed-4b9e-911b-4d4a167e9d24 active、活動交易空，窗口已交還。待Platform接替broker提供provider disabled控制；該合成provider consumer驗證與中央人員管理停用分列，不把兩者混稱。
+
+Platform於13:43:43.232Z接替broker，保留原PG與資料；合成provider初值disabled=false、consumer-provider-only、centralManagementTested=false。第一個雙READY控制窗與FMS碼曾逾時，油脂freshness guard沒有發碼；後續觀察器改為等待FMS standby，再先發油脂碼。主控依COO結論取消「兩站必須同持短效碼」要求，唯一Platform控制器改按各站獨立切換，不把同步排程當產品驗收條件。原前置失敗未認列PASS。
+
+13:50:10Z油脂provider停用消費端案PASS。碼13:50:12.487Z發出，至13:51:12.487Z有效；觀察到disabled=true後，ledger仍未消耗、來源session未撤銷且有效，Principal epoch5。callback303→本App /login，仍餘38.445秒，登入資格提示及session／清單／同案401；Platform恢復disabled=false後，新碼同案三端200。實際token trace回401與200，精確本文錯誤碼未記錄。完整收據tmp/dev038-provider-disable-2026-12-11T13-50-10-310Z.json。此只驗合成provider consumer，未動PG／中央人員／正式Firebase，不認列中央人員管理停用。
+
+管理writer原始journal由本任務建立的.local/dev068-target-sso移至tmp/dev038-coordinated-native保留，避免混入提交。對應完整proof仍另存tmp/dev038-native-coordinated-*.json，沒有刪除或改寫。
+
+## 同案隔離 route A/B 結果
+
+改前來源ab115aefc458d7a6d9bdf06f5410b481fcbd8e2e（14859），候選來源a0a5d7f7f1da396ba411a4edde07e7ff423f2f15（14860）；同一現役油脂e3ea4fd、同一PG65080、同一受測者與案件。採樣前後共四次油脂目標快照完全相同：有效一筆、數字版本27、授權摘要ad61c987…；最後一般資格retired、永久管理任用active、活動交易空。這是當前隔離schema與共用Portal UI的舊／新route比較，不是重播舊正式資料庫或正式IAM／Google。
+
+| 分組 | 穩定改前完成／樣本 | 改後完成／樣本 | 改後點擊至案件可用中位數 | 改後流程至同案讀回中位數 |
+| --- | --- | --- | --- | --- |
+| 已有Portal session | 0／3（觀察器TimeoutError） | 3／3 | 3.129秒 | 8.720秒 |
+| 新建合成Portal session | 0／3（觀察器TimeoutError） | 3／3 | 2.851秒 | 8.570秒 |
+
+六筆改後均讀回同一actor、清單含原案、明細同案且三端200，每筆1／1／0。兩組每筆使用新browser context；各transport切換時用相同產品重開本任務App，broker及OS快取保留，沒有丟棄warmup。樣本少，僅列中位數，不報p95；改前完成樣本為零，不計算速度改善百分比。
+
+兩邊相同的觀察界線是Playwright單一步驟15000ms，不是整輪固定15秒：改前完整attempt約25.315～28.045秒。案件可用事件為helper看見/cases及原案件連結，再核對session／清單／明細200。點擊計時從真實Portal連結click至該案件可用事件；流程計時另含Portal畫面／menu準備及同案讀回，兩種數字不混用。合成重新登入包含fixture session建立，不是Google互動時間。
+
+原輪tmp/dev038-speed-2026-12-11T13-57-10-764Z.json仍保留六筆觀察器截止。FMS原生replace在13:59:16Z prepare，最後一筆與之重疊，分類tmp/dev038-speed-before-window-classification.json；其餘先前完成但因全App資料後續變動，沒有與新輪直接混池。主控重新分配無改權窗口後，以固定資料補兩組各三筆，穩定改前tmp/dev038-speed-2026-12-11T14-05-41-064Z.json、改後tmp/dev038-speed-2026-12-11T14-09-22-075Z.json。配對機械核對與數值在tmp/dev038-speed-paired-result.json。
+
+穩定改前底層代理實際留存HTTP200共60、303共12、307共6（含資產及前台流程，非token後端回應），不能把六筆觀察器截止全稱為產品自然HTTP失敗。每輪關閉context後等待共享交易排空才續跑；沒有觀察到SQL timeout，未宣稱SQL失敗。
+
+另按主控要求留一筆獨立自然終態診斷，不放入上述三筆分母：明示總上限120000ms，實際45172ms即觀察到產品callback303→/login。途中/api/platform-map 200於10.880秒、/api/auth/me 200於13.546秒、launch307於24.355秒、authorize303於35.108秒。App trace證明metadata200後，對舊broker的token請求10002ms觸發TimeoutError，符合現役產品10000ms交換期限；尚未碰觀察器120秒上限。收據tmp/dev038-speed-terminal-2026-12-11T14-03-42-792Z.json與tmp/dev038-speed-natural-terminal-http-trace.json。底層token最終HTTP與逐query SQL錯誤碼未直接留存，只記到App端逾時與callback終態。
+
+採樣完成後App恢復候選14860傳輸，PID32204、port14870，trace tmp/paired-trace-32204.jsonl；原案與fixture按主控要求保留。原PID16924（舊transport）已正常停止，舊、新browser runner均自行關閉。14859／14860／65080由Platform owner保留供FMS接續，油脂不停止共用服務。油脂產品程式未變，本PR為共用驗收helper與紀錄，不需要油脂runtime正式部署；自然正式七天樣本仍為該已記錄窗口0筆，正式速度待自然流量。
+
+交付前再次沿既有gcloud唯讀讀回Cloud Run：latestReady及100% traffic仍為grease-trap-prod-00002-5v6，映像仍為本文076dbbd9…摘要。未建立新油脂revision或執行資料遷移。helper的ESLint、Prettier、Node語法與diff check已通過，PR沿既有candidate CI交付；這是本owner的驗收實測與自查，不宣稱獨立QC或真人正式驗收。
