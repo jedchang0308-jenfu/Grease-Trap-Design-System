@@ -1,7 +1,26 @@
 # DEV-038 共用 SSO 消費端驗收
 
+<a id="production-logout-20261212"></a>
 
-## 目前驗收狀態（台北 22:11）
+## 2026-12-12 正式發布與驗收邊界（已接受）
+
+單站登出修正已發布：維護來源 1d33d085efc63f406899bb524c1c9dc3c4c10c5d，[PR #12](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/12) 正常合併為 59211dfc97258b71c03774795268fc3224b6cc8e；[PR CI](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/actions/runs/48834696780) 與[維護來源 CI](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/actions/runs/48834687326) 均成功。實際 serving revision 為 **grease-trap-prod-logout-1d33d08、100% 流量**，image 為 sha256:b859da50f39e5574068aa9b074145c65fcb487354dcacdb178e2c16cc7b89121。
+
+相容切片從 e3ea4fd 建立，重用已審查的 Referrer-Policy: same-origin，避免 no-referrer 令原生 POST 送 Origin: null 而被嚴格同源 guard 拒絕。compiled bundle 逐 byte 核對只差此一 policy literal，原 image layers、Node、依賴、前端與除 image 外的 runtime 設定保持；無 migration，未帶入主線未發布的本機登入、匯入、session schema 003／004。
+
+正式 Edge「AI測試」於台北 12/12 01:25 完成正常操作：POST /api/auth/logout 回 303，隨後 GET /api/auth/session 回 401。無 App session 時開先前的合法書籤 /cases/new，先出現登入入口；點正常 SSO 後 start／callback 303，回同一路徑且 session 200、顯示同一使用者。未手送 Origin、讀／清 cookie、重複 Google 登入、登出其他站或寫正式業務資料；只關閉本輪新測試分頁，原 Edge 分頁保留。
+
+**正式範圍更正：先前去識別紀錄稱為「原案」的網址實際是 /cases/new，這是建立案件頁，不是已保存案件。本人可見清單顯示「目前還沒有案件」。正式通過的是單站登出與合法建立頁書籤的正常 SSO 回返；正式已保存案件／明細資料讀回仍為無樣本、NOT_VERIFIED。** 不以預設輸入欄位或畫面 200 冒充保存資料，也未自行建立正式案件補驗。
+
+既有隔離真案件 PASS 保留：隔離 PG 的已保存案件 cb2b7739-9938-4fc9-bf61-823776d3fc1c 已實際通過 Portal「其他」原始點擊、session／清單／同案明細 200、合法書籤登入回同案及 1／1／0。相容修正的真 PostgreSQL／原生表單回歸也通過單一 session 登出、另一 session 保持、保存案件書籤回返。這些隔離證據不移作正式保存案件 PASS。既有七日正式自然樣本零筆仍只指原記錄窗口，不外推成本輪人工驗收也沒有請求。
+
+唯一封存索引為 **output/dev038-native-logout-20261212/index.json**，位於保留的原專案 **C:/VIBE CODING/Grease-Trap-Design-System/output/dev038-native-logout-20261212/index.json**。索引 SHA-256：**2df1ab9d6a0ed2c4c369ecfdab09c613fa72dac703cac041cb7f43e148dca124**。其 16 份發布、正式首敗／request metadata、byte／layer 相容與隔離 red／green 檔案均已重新核對 leaf 雜湊；原收據不改寫。
+
+專用 14870 與 58386 已確認釋放，隔離資料保留；未由本案停止共用 65080。以下為 12/11 的隔離封存與逐輪歷史，不代表程序現在仍在執行，也不把隔離真案件與正式 /cases/new 混用。
+
+
+
+## 2026-12-11 隔離驗收封存（台北 22:11）
 
 | 範圍 | 實際結果與證據 |
 | --- | --- |
@@ -13,7 +32,7 @@
 | provider disabled／中央人員停用 | 合成provider停用／拒絕／恢復PASS；中央人員管理停用另列，尚無實跑證據 |
 | 改前後速度 | 同資料route A/B已完成：舊兩組各0/3（觀察截止），新各3/3、點擊中位數3.129／2.851秒；另有舊產品token自然逾時一筆；正式七天自然樣本0 |
 
-目前 App PID34524、port14870；PG65080保留原案件cb2b7739-9938-4fc9-bf61-823776d3fc1c。下列為逐輪歷史，舊程序與待驗敘述依本表及最後收據更新。所有PASS屬隔離正式型handler＋現役產品來源，未宣稱真人正式驗收。
+本表僅記錄當輪隔離結果及真案件 cb2b7739-9938-4fc9-bf61-823776d3fc1c。舊程序其後已停止；目前發布與正式驗收邊界以本文開頭的 12/12 結論為準。下列 PASS 均屬隔離正式型 handler＋受測產品來源，不是正式已保存案件驗收。
 
 ## 版本與本輪結果
 
