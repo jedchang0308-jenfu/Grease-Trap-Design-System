@@ -1,5 +1,7 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
+- **2026-12-11 DEV-038 共用 SSO 消費端**：現役 e3ea4fd 與中央隔離 handler 已通過 Portal「其他」原始點擊、session／清單／同一案件／書籤，原始點擊實測 1／1／0，單筆 2023 ms。App 後續讀回上游 SQL／HTTP 為零。正式七天請求樣本為零。配對服務 callback 14870、fixture 與證據見 [交接紀錄](reports/DEV-038-shared-sso-20261211.md)；換碼前撤回與雙來源自然到期的活碼摘要比較已通過；其他 App（FMS）自然到期時油脂活碼仍可回原案亦已通過；零資格自然到期拒絕及原生恢復、無資格初始入口不發碼亦已通過；合成 provider 停用拒絕／恢復已通過；中央人員管理停用證據另列未驗。隔離route A/B兩組舊各0/3（觀察截止）、新各3/3，點擊至案件可用中位數3.129／2.851秒；另留舊產品token自然逾時一筆，不作正式速度結論。
+
 - **2026-12-07 DEV-038 舊日常 JSON 相容匯入**：正常 local:import-json 預設dryrun／明確apply綁來源SHA；local003前向兼容舊號、不改001。完整raw/provenance與schema1.0簽發快照/原hash保留，readonly preview不冒原PDF或export時間。真來源33cases/9reports唯讀驗證與22focused、disposable native3項已PASS；daily dryrun33/9寫入0，實際apply與UI讀回尚待候選CI/主控順序，未當完成。
 
 - **2026-12-07 DEV-038 日常既存 schema 採納**：新增 local:prepare -- --adopt-existing，僅本機且需原 SQL/source hash與disposable PG catalog基準完全相符，才記 adopted-existing/ADOPT_EXISTING 後續走原 forward migration。保留原資料，正式流程拒絕此選項；focused unit/native各3項、typecheck/lint已通過，PR/CI待核。

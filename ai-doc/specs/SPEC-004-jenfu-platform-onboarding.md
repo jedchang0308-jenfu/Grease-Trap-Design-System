@@ -2,6 +2,16 @@
 
 **DEV-038 · 獨立新版與舊版並行 · 2026-11-30**。使用者指定 Platform「其他」分類啟動獨立新版，使用 Platform 登入與新版後端。現行 Firebase Hosting、匿名登入、Firestore 和舊網址持續使用。兩端案件各自保存，切換日及既有案件移轉由使用者後續決定。
 
+<a id="shared-target-sso"></a>
+
+## DEV-038 · Platform 單一目標 SSO 的油脂截留器驗收（2026-12-11）
+
+受測入口為 Portal「其他 → 油脂截留器計算系統」，application ID `grease-trap`，資料庫 app key `grease_trap`。12/04 17:20 至 12/11 17:20（台北）查到本正式 Cloud Run 服務請求 0 筆，尚無該窗口的登入速度基線。先用現有隔離資格與合成案件驗證，沿用原接入任務已驗證的操作權限。[Platform DEV-015 共用實作與 SQL 判準](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#shared-target-sso)
+
+- **成功路徑。** 從 Portal 正常點入，經 `/api/auth/jenfu-sso/start` 和 callback。資格有效且同版時，「案件」頁 `/cases` 可操作，`/api/auth/session` 回 200，以同一 session 讀 `/api/cases` 並開啟本人有權的案件；另一人無權的案件不可讀。另由合法案件深連結登入，確認返回原案件。[應用入口與 session](../../server/app.ts)
+- **授權變動。** 每案重新發碼，再分別撤回、停用、跨過任用有效期限或變更該人的油脂 App 授權版本；舊 code 的換碼均拒絕，瀏覽器沒有新案件 session。原先無資格時入口不可啟動且發碼拒絕。只改另一 App 的獨立任用，油脂原 code 仍可換碼並讀回案件。沿原 OrgMaster writer 與隔離 fixture 執行。
+- **查詢與速度。** 核對 Platform 此目標的發碼查詢 1 次、換碼版本查詢 1 次、SSO 全 App 清單 0 次；Portal 展開目錄獨立計數。App 沿既有 observer 核對建立 session 的資格讀取與後續案件讀取上游查詢 0 次。以同帳號類型、入口與相近負載，比較改前後點入至案件可用，分既有 Portal session／經 Google，列受測版本、樣本數、耗時與失敗率；量足再報 p50／p95，token 算在 callback 內。正式成效待自然流量。
+
 ## 使用者從哪裡進入
 
 正式入口為 [Jenfu Portal](https://jenfu-platform-prod-9536592944.asia-east1.run.app)。新版由 [獨立 Cloud Run](https://grease-trap-prod-9536592944.asia-east1.run.app/cases) 提供，既有案件繼續從 [Firebase 原入口](https://jenfu-grease-trap-calculator.web.app/cases) 開啟。2026-12-01 已完成新版後端、中央 SSO、OrgMaster 資格管理與 Portal 入口部署。入口依同仁的有效應用資格顯示，實際授予人員由既有 OrgMaster 管理流程決定。
