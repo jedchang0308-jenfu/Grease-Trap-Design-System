@@ -22,7 +22,11 @@ node tmp/dev038-prod-src/paired-server.mjs
 
 App 固定 http://127.0.0.1:14870，client 為 grease-trap，callback 為 http://127.0.0.1:14870/api/auth/jenfu-sso/callback。DEV038_METADATA_ORIGIN 指向整合協調者的隔離 service identity provider。它須提供 /computeMetadata/v1/instance/service-accounts/default/identity、Metadata-Flavor 回應與測試服務身分。只在此測試 wrapper 將 metadata 目的地轉向 loopback，正常 exchangeCode 仍送原生表單至 Portal /api/sso/token 並驗 v5 handoff。
 
+邏輯 Portal 使用 https://portal.example.invalid 時，DEV038_PORTAL_TRANSPORT_ORIGIN 設為 http://127.0.0.1:14860。wrapper 保持邏輯 issuer／audience，只將測試 HTTP 傳輸導向 loopback。瀏覽器透過本任務自簽 TLS 代理與 host resolver 進入合成網域，代理由每輪 runner 在空閒 loopback port 建立並於結束關閉。
+
 預設沿本輪隔離庫 127.0.0.1:58386/grease_session_test_dev038，以 dev038_case_reader 加入既有 runtime role。隨機密碼僅從 tmp/dev038-case-runtime.private 讀入記憶體。資料庫目錄 tmp/dev038-pg，為本任務所有。fixture 在 tmp/dev038-case.json，本輪案件 0f53e2f3-755e-42f0-88b9-71882794632b、有效 Principal／Employee bob、assignmentVersion 4、authEpoch 1，alice 已撤權。若中央使用自己的同庫資料與正式型 reader，可透過 DEV038_DATABASE_URL 綁定中央隔離庫，並採中央 Principal／Employee／版本。該變數只在程序記憶體傳入。
+
+接入中央 PG 65080 後，基線 PG 58386 已正常停止且讀回 port 已釋放，資料檔保留。中央配對 App PID 23368／14870 持續保留，等待剩餘驗收，owner 為本對話。
 
 12/04 既有隔離案件 a59d2e70-f899-4d9e-b940-ea7d3eaf4f21 的收據在 C:/Users/user/.codex/worktrees/1857/Grease-Trap-Design-System/output/local-data/dev021-combination/observer-created-case-1796362559439-19064.json，須搭配原資料庫。中央整合庫若保留該資料，可直接引用。
 
@@ -31,6 +35,14 @@ App 固定 http://127.0.0.1:14870，client 為 grease-trap，callback 為 http:/
 瀏覽器測試入口為 scripts/dev038-browser-readback.mjs。verifyGreasePortalLaunch 接 portalPage、appOrigin、caseId、expectedActorId，使用正常已登入 Portal 頁面展開「其他」、點擊 App popup，核對 start／authorize／callback、/cases、清單與同一案件。verifyGreaseBookmark 接同名參數中的 page，使用尚無 App session 的 browser context，核對 callback 返回原案件。readGreaseFixtureId 可載入既有 observer 收據。每個 context 保留原 Portal 資格，App cookie 只在瀏覽器記憶體。
 
 ## 待完成的配對與速度
+
+18:33:50 台北的中央 READY 綁定保留於 PG port 65080、dev014_27aa94b27c3c4f018245。油脂現役來源 runtime 於 port 14870 啟動，PID 23368。邏輯 Portal 為 https://portal.example.invalid，傳輸為 loopback 14860，issuer 為 https://securetoken.google.com/isolated-native-project。實際資格 reader 已以油脂 runtime role 讀回版本 6。
+
+正式型 authorize 303 與 token 200 已實際抵達。callback 後的 orgmaster_contract.read_grease_trap_grant_v1 在同一資料庫執行超過 141.98 秒，未等待鎖且 blocking PID 空陣列，App session 尚未建立。第一輪頁面等待逾時及後續 DNS 傳輸診斷均保留。合成網域後改用本任務的 loopback TLS 代理配瀏覽器 host resolver，原生 303 和 cookie 流程得以抵達 callback。查詢證據在本工作樹 tmp/dev038-central-reader-1796985788122.json，trace 在 tmp/paired-trace-23368.jsonl，逐輪瀏覽器結果為 tmp/dev038-central-browser-*.json。OrgMaster owner 已由主控接手 reader 收斂，候選套至同一 PG 後重驗。
+
+上述原查詢已自然結束，資格 SQL 開始至 transaction rollback 的 trace 間隔 156.128 秒。瀏覽器先前已逾時，未觀察最終 callback 回應。協調者套用 OrgMaster 102 後，同一現役 App 程序在原資料庫通過 callback 303、session／案件清單 200，並經正常 API 建立唯一案件 cb2b7739-9938-4fc9-bf61-823776d3fc1c。10:56:23Z 那輪的獨立書籤驗收通過，返回原案件，session／清單／明細皆 200，Principal 一致。收據 tmp/dev038-central-case.json 與逐輪結果保留。
+
+Portal 首頁回 200、JS 資源回 200，但畫面停在「正在確認登入狀態…」，未觀察到 /api/auth/me，HMR WebSocket 回 502。原生「其他」點入仍待 Platform 修正前端載入。10:58:12Z 的下一輪因共用身分在 authorize 回 principal_not_active／403 而停止，未計入速度分母。協調者持續保留 PG 並處理前端。
 
 待 Platform 整合協調者提供正式型 handler 入口及中央隔離身分後，配對正常 Portal 點入、每案新碼的撤回／停用／期限／本 App 版本變動、無資格發碼拒絕、僅其他 App 變動。Platform 發碼／換碼／全清單 1/1/0 與 SQL 底層計畫由 Platform／OrgMaster 同窗記錄，Portal 目錄另計。
 

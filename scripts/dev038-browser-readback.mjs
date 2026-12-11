@@ -60,7 +60,8 @@ export async function verifyGreasePortalLaunch({
   expectedActorId,
 }) {
   const app = localOrigin(appOrigin);
-  const portal = localOrigin(portalPage.url());
+  const portal = new URL(portalPage.url()).origin;
+  if (portal !== "https://portal.example.invalid") localOrigin(portal);
   const menu = portalPage.getByRole("list", { name: "其他公司程式" });
   if (!(await menu.isVisible()))
     await portalPage.getByRole("button", { name: /其他/ }).click();
