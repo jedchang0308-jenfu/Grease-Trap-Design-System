@@ -54,6 +54,10 @@ Platform 以同一資料庫接替 broker，READY 時間為 11:23:39Z。11:25:48Z
 
 正式型 handler 的正常 Portal 點入、App session、原案件與書籤已完成。仍待協調者安排每案新碼的撤回／停用／期限／本 App 版本變動、無資格發碼拒絕、僅其他 App 變動。原始點擊的 1/1/0 已實測，SQL 底層計畫由 Platform／OrgMaster 記錄，Portal 目錄另計。
 
+11:53:18Z mutation preflight 讀回受測者僅有一筆 active 油脂 App 管理任用，無一般資格，且共享未終結交易為空。11:55:09Z 撤回案已暫存新碼並經 ledger 唯讀核對未消耗、未到期，但原生控制器於建立控制者 session 前回 409／DEV070_PLATFORM_OWNER_EPOCH_FIXTURE_REQUIRED，未送出目標撤回。目標 grant ID 與 active 狀態保持，最新交易檢查為空，未認列拒絕案通過。收據 tmp/dev038-mutation-2026-12-11T11-55-09-795Z.json；主控將窗口交還 OrgMaster／FMS，Platform 已恢復控制 actor epoch，待穩定讀回及窗口歸還後使用新 code 重驗。
+
+Platform 後續確認缺少已生效且不同於受測者的控制超管，新增控制者的安全狀態與管理 session 完成步驟受自動核准限制。這是五案負向驗收目前的阻塞，未以受測者本人的管理身分替代。需由主控處理該控制身分前提後，重開第一個撤回／拒絕／恢復窗口。正常 Portal、原案件、書籤與實測 1/1/0 的證據可沿用。消費端採現役來源，本次 PR 為驗收入口及紀錄，整項 DEV-038 尚未驗收完成。
+
 舊碼沿發碼當時的 numeric assignmentVersion 核對。新碼以 authorizationVersion 摘要核對有效權限，油脂 v5 的 assignmentVersion 應回傳換碼當下的有效數字版本，供 App reader 一致核對。管理員數字可能隨共用發布版號前進，僅其他 App 變動而摘要相同時須可換碼。
 
 2026-12-04 17:20 至 2026-12-11 17:20 台北的 Cloud Run request log 存在性查詢回空陣列，正式樣本數為零。隔離改前／改後需各分已有 Portal session 與經 Google 兩組。仍缺完整端到端樣本，正式速度待自然流量。
