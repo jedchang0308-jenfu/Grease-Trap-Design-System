@@ -32,6 +32,13 @@ const sourceExpiry = new Date(Date.now() + 900000).toISOString();
 const exchanged = new Set<string>();
 const broker = createServer((req, res) => {
   const target = new URL(req.url!, platform);
+  if (target.pathname === "/foreign-logout") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(
+      `<form method="post" action="${config.appOrigin}/api/auth/logout"><button type="submit">不可信來源登出</button></form>`,
+    );
+    return;
+  }
   if (
     target.pathname !== "/api/sso/authorize" ||
     target.searchParams.get("redirect_uri") !==
@@ -43,7 +50,7 @@ const broker = createServer((req, res) => {
   }
   const callback = new URL(config.appOrigin + "/api/auth/jenfu-sso/callback");
   callback.search = new URLSearchParams({
-    code: "C".repeat(43),
+    code: "B" + crypto.randomUUID().replaceAll("-", "").padEnd(42, "x"),
     state: target.searchParams.get("state")!,
     iss: platform + "/api/sso",
   }).toString();
@@ -299,6 +306,124 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       await page.locator('iframe[title="客戶設計計算報告草稿預覽"]').waitFor();
       expect(unexpected).toEqual([]);
     } finally {
+      await browser.close();
+    }
+  },
+  60000,
+);
+
+it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
+  "native logout preserves browser Origin, ends only its session and returns a bookmark after normal login",
+  async () => {
+    const browser = await chromium.launch({ headless: true });
+    const evidence: Record<string, unknown> = {};
+    try {
+      const first = await browser.newPage();
+      const second = await browser.newPage();
+      const enter = async (page: typeof first) => {
+        await page.goto(config.appOrigin + "/cases");
+        await page
+          .getByRole("link", { name: "使用 Jenfu Platform 登入" })
+          .click();
+        await page.getByRole("button", { name: "登出本系統" }).waitFor();
+      };
+      await enter(first);
+      await enter(second);
+      const created = await first.evaluate(async () => {
+        const response = await fetch("/api/cases", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            customer: "隔離",
+            location: "原生表單",
+            title: "登出書籤回歸",
+            purpose: "SSO",
+            taskCode: "T01_DINERS_TO_FLOW",
+            mode: "DUAL_COMPARISON",
+          }),
+        });
+        return { status: response.status, record: await response.json() };
+      });
+      expect(created.status).toBe(200);
+      const bookmark =
+        config.appOrigin + "/cases/" + created.record.case_group_id;
+      await first.goto(platform + "/foreign-logout");
+      const foreignReply = first.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/api/auth/logout",
+      );
+      await first.getByRole("button", { name: "不可信來源登出" }).click();
+      evidence.foreignLogoutStatus = (await foreignReply).status();
+      evidence.sessionAfterForeign = await first.evaluate(
+        async () => (await fetch("/api/auth/session")).status,
+      );
+      expect(evidence.foreignLogoutStatus).toBe(403);
+      expect(evidence.sessionAfterForeign).toBe(200);
+      await first.goto(bookmark);
+      await first.getByRole("button", { name: "登出本系統" }).waitFor();
+      const documentResponse = await first.reload();
+      evidence.referrerPolicy =
+        await documentResponse!.headerValue("referrer-policy");
+      const form = first.locator('form[action="/api/auth/logout"]');
+      evidence.form = {
+        method: await form.getAttribute("method"),
+        action: await form.getAttribute("action"),
+      };
+      const sent = first.waitForRequest(
+        (r) => new URL(r.url()).pathname === "/api/auth/logout",
+      );
+      const replied = first.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/api/auth/logout",
+      );
+      await first.getByRole("button", { name: "登出本系統" }).click();
+      const request = await sent,
+        response = await replied;
+      evidence.nativeRequest = {
+        method: request.method(),
+        origin: await request.headerValue("origin"),
+        fetchSite: await request.headerValue("sec-fetch-site"),
+      };
+      evidence.logoutStatus = response.status();
+      evidence.firstSessionAfter = await first.evaluate(
+        async () => (await fetch("/api/auth/session")).status,
+      );
+      evidence.secondSessionAfter = await second.evaluate(
+        async () => (await fetch("/api/auth/session")).status,
+      );
+      expect(evidence.nativeRequest).toMatchObject({
+        method: "POST",
+        origin: config.appOrigin,
+      });
+      expect(response.status()).toBe(303);
+      expect(evidence.firstSessionAfter).toBe(401);
+      expect(evidence.secondSessionAfter).toBe(200);
+      await first.goto(bookmark);
+      await first
+        .getByRole("link", { name: "使用 Jenfu Platform 登入" })
+        .click();
+      await first.waitForURL(bookmark);
+      await first.getByRole("button", { name: "登出本系統" }).waitFor();
+      evidence.bookmark = await first.evaluate(async (id) => {
+        const session = await fetch("/api/auth/session");
+        const record = await fetch("/api/cases/" + id);
+        return {
+          session: session.status,
+          status: record.status,
+          sameCase: (await record.json()).case_group_id === id,
+        };
+      }, created.record.case_group_id);
+      expect(evidence.bookmark).toEqual({
+        session: 200,
+        status: 200,
+        sameCase: true,
+      });
+    } finally {
+      if (process.env.NATIVE_LOGOUT_EVIDENCE_FILE) {
+        const { writeFile } = await import("node:fs/promises");
+        await writeFile(
+          process.env.NATIVE_LOGOUT_EVIDENCE_FILE,
+          JSON.stringify(evidence, null, 2),
+        );
+      }
       await browser.close();
     }
   },
