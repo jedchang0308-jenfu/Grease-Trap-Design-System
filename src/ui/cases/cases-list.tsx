@@ -1,10 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  platformRequest,
+  refreshListEvent,
+} from "@/infrastructure/data/platform-api";
+import type { CaseRecord } from "@/infrastructure/data/case-store";
 import { Link } from "react-router-dom";
 import { deleteCaseGroup, listCases } from "@/application/cases/repository";
 import { toProblem } from "@/application/problem";
 import { calculationModeDisplay } from "@/domain/rules/source-display";
 import { RuntimeError, type UiProblem } from "@/ui/components/runtime-error";
 import { StatusBadge } from "@/ui/components/status-badge";
+
+type SummaryRow = Pick<
+  CaseRecord,
+  | "case_group_id"
+  | "case_no"
+  | "revision_no"
+  | "version"
+  | "customer"
+  | "location"
+  | "title"
+  | "task_code"
+  | "mode"
+  | "lifecycle_status"
+  | "calculation_status"
+  | "updated_at"
+>;
+const platform = import.meta.env.VITE_APP_MODE === "platform";
 
 interface CaseSummary {
   caseId: string;
@@ -45,11 +67,34 @@ export function CasesList() {
   const [deletingCaseId, setDeletingCaseId] = useState<string | null>(null);
   const [problem, setProblem] = useState<UiProblem | null>(null);
 
+  const previous = useRef<{ tag: string; value: SummaryRow[] } | undefined>(
+    undefined,
+  );
+  const generation = useRef(0);
+  const remoteSearch = platform ? "" : search;
+  const remoteMode = platform ? "" : mode;
+  const remoteStatus = platform ? "" : status;
   const load = useCallback(async () => {
+    const request = ++generation.current;
     setLoading(true);
     setProblem(null);
     try {
-      const records = await listCases({ search, mode, status });
+      let tag = "";
+      const records = platform
+        ? await platformRequest<SummaryRow[]>("/api/cases?view=summary-v1", {
+            previous: previous.current,
+            onTag: (value) => {
+              tag = value;
+            },
+          })
+        : await listCases({
+            search: remoteSearch,
+            mode: remoteMode,
+            status: remoteStatus,
+          });
+      if (request !== generation.current || records === previous.current?.value)
+        return;
+      if (platform) previous.current = { tag, value: records };
       setItems(
         records.map((record) => ({
           caseId: record.case_group_id,
@@ -67,16 +112,37 @@ export function CasesList() {
         })),
       );
     } catch (error) {
-      setProblem(toProblem(error, "案件載入未完成，請重試。"));
+      if (request === generation.current)
+        setProblem(toProblem(error, "案件載入未完成，請重試。"));
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
-  }, [mode, search, status]);
+  }, [remoteMode, remoteSearch, remoteStatus]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timeout);
+    const refresh = () => void load();
+    if (platform) window.addEventListener(refreshListEvent, refresh);
+    return () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener(refreshListEvent, refresh);
+    };
   }, [load]);
+
+  const term = search.toLocaleLowerCase("zh-Hant");
+  const visible = platform
+    ? items.filter(
+        (item) =>
+          (!term ||
+            [item.customer, item.caseNo, item.title].some((value) =>
+              value.toLocaleLowerCase("zh-Hant").includes(term),
+            )) &&
+          (!mode || item.mode === mode) &&
+          (!status ||
+            item.lifecycleStatus === status ||
+            item.calculationStatus === status),
+      )
+    : items;
 
   async function deleteCase(item: CaseSummary) {
     const displayTitle = item.title.trim() || item.caseNo;
@@ -169,12 +235,14 @@ export function CasesList() {
             載入案件中…
           </div>
         ) : null}
-        {!loading && !problem && items.length === 0 ? (
+        {!loading && !problem && visible.length === 0 ? (
           <div className="empty-state">
-            <p>目前還沒有案件。</p>
+            <p>
+              {items.length ? "沒有符合篩選條件的案件。" : "目前還沒有案件。"}
+            </p>
           </div>
         ) : null}
-        {!loading && !problem && items.length > 0 ? (
+        {!loading && !problem && visible.length > 0 ? (
           <div style={{ overflowX: "auto" }}>
             <table className="case-table">
               <thead>
@@ -188,7 +256,7 @@ export function CasesList() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
+                {visible.map((item) => (
                   <tr key={`${item.caseId}-${item.revisionNo}`}>
                     <td data-label="案件">
                       <Link className="case-title" to={`/cases/${item.caseId}`}>

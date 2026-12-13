@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import {
   BrowserRouter,
   Link,
@@ -7,13 +8,36 @@ import {
   useParams,
 } from "react-router-dom";
 import { AuthProvider } from "@/ui/auth/auth-provider";
-import { CaseWorkbench } from "@/ui/cases/case-workbench";
-import { CaseHistoryDetail } from "@/ui/cases/case-history-detail";
-import { CaseHistoryList } from "@/ui/cases/case-history-list";
 import { CasesList } from "@/ui/cases/cases-list";
-import { NewCaseWizard } from "@/ui/cases/new-case-wizard";
-import { ReportPreview } from "@/ui/report/report-preview";
-import { RulesList } from "@/ui/rules/rules-list";
+
+const CaseWorkbench = lazy(() =>
+  import("@/ui/cases/case-workbench").then((m) => ({
+    default: m.CaseWorkbench,
+  })),
+);
+const CaseHistoryDetail = lazy(() =>
+  import("@/ui/cases/case-history-detail").then((m) => ({
+    default: m.CaseHistoryDetail,
+  })),
+);
+const CaseHistoryList = lazy(() =>
+  import("@/ui/cases/case-history-list").then((m) => ({
+    default: m.CaseHistoryList,
+  })),
+);
+const NewCaseWizard = lazy(() =>
+  import("@/ui/cases/new-case-wizard").then((m) => ({
+    default: m.NewCaseWizard,
+  })),
+);
+const ReportPreview = lazy(() =>
+  import("@/ui/report/report-preview").then((m) => ({
+    default: m.ReportPreview,
+  })),
+);
+const RulesList = lazy(() =>
+  import("@/ui/rules/rules-list").then((m) => ({ default: m.RulesList })),
+);
 
 function CaseRoute({
   report = false,
@@ -74,24 +98,29 @@ export function AppRouter() {
       </header>
       <main id="main-content">
         <AuthProvider>
-          <Routes>
-            <Route path="/" element={<Navigate to="/cases" replace />} />
-            <Route path="/cases" element={<CasesList />} />
-            <Route path="/cases/new" element={<NewCaseWizard />} />
-            <Route path="/cases/:id/history" element={<CaseRoute history />} />
-            <Route
-              path="/cases/:id/history/:revisionNo/report"
-              element={<CaseRoute historicalReport />}
-            />
-            <Route
-              path="/cases/:id/history/:revisionNo"
-              element={<CaseRoute history />}
-            />
-            <Route path="/cases/:id/report" element={<CaseRoute report />} />
-            <Route path="/cases/:id" element={<CaseRoute />} />
-            <Route path="/rules" element={<RulesList />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <Suspense fallback={<div role="status">載入頁面中…</div>}>
+            <Routes>
+              <Route path="/" element={<Navigate to="/cases" replace />} />
+              <Route path="/cases" element={<CasesList />} />
+              <Route path="/cases/new" element={<NewCaseWizard />} />
+              <Route
+                path="/cases/:id/history"
+                element={<CaseRoute history />}
+              />
+              <Route
+                path="/cases/:id/history/:revisionNo/report"
+                element={<CaseRoute historicalReport />}
+              />
+              <Route
+                path="/cases/:id/history/:revisionNo"
+                element={<CaseRoute history />}
+              />
+              <Route path="/cases/:id/report" element={<CaseRoute report />} />
+              <Route path="/cases/:id" element={<CaseRoute />} />
+              <Route path="/rules" element={<RulesList />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
         </AuthProvider>
       </main>
     </BrowserRouter>

@@ -1,14 +1,7 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { migrationPlan } from "./migration-plan";
 import type { PoolClient } from "pg";
 import { connectDatabase } from "./db";
 
-const migrations = [
-  "001_cases.sql",
-  "002_platform_sessions.sql",
-  "003_session_scope_audit.sql",
-  "004_local_persistent_sessions.sql",
-] as const;
 const login = "grease-trap-prod-migrator@jenfu-platform-prod.iam";
 const role = "jenfu_grease_trap_migrator";
 
@@ -54,26 +47,13 @@ export async function inspectReleaseDatabase(client: PoolClient) {
         "SELECT name,sha256 FROM grease_trap_core.migration_ledger ORDER BY name",
       )
     ).rows;
-    if (
-      ledger.length < 2 ||
-      ledger.length > migrations.length ||
-      ledger.some((row, index) => row.name !== migrations[index])
-    )
+    if (ledger.length < 2)
       throw new Error("GREASE_INSPECT_LEDGER_PREFIX_INVALID");
-    const checks = await Promise.all(
-      migrations.map(async (name) => {
-        const source = await readFile("db/migrations/" + name, "utf8");
-        const expectedSha256 = createHash("sha256")
-          .update(source.replaceAll("\r\n", "\n"))
-          .digest("hex");
-        const applied = ledger.find((row) => row.name === name);
-        if (applied && applied.sha256 !== expectedSha256)
-          throw new Error("GREASE_INSPECT_MIGRATION_CHECKSUM_DRIFT");
-        return {
-          name,
-          expectedSha256,
-          disposition: applied ? "APPLIED_MATCH" : "PENDING",
-        };
+    const checks = (await migrationPlan(ledger)).map(
+      ({ name, expectedSha256, disposition }) => ({
+        name,
+        expectedSha256,
+        disposition,
       }),
     );
     const contracts = (
@@ -147,7 +127,7 @@ export async function inspectReleaseDatabase(client: PoolClient) {
           ELSE false END AS audit_insert`)
     ).rows[0];
     const scopeApplied = ledger.length >= 3;
-    const persistentSessionsApplied = ledger.length === migrations.length;
+    const persistentSessionsApplied = ledger.length >= 4;
     if (
       schema.column_count !==
         (persistentSessionsApplied ? 5 : scopeApplied ? 4 : 0) ||

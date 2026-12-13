@@ -1,19 +1,39 @@
 import { AppProblem, type ProblemDetails } from "@/application/problem";
 
+let actorHeader = "";
+export function bindPlatformActor(id: string) {
+  actorHeader = encodeURIComponent(id);
+}
+
+export const checkSessionEvent = "grease:check-session";
+export const refreshListEvent = "grease:refresh-list";
+
 /** All identities, results and snapshots are computed by the application server. */
 export async function platformRequest<T>(
   path: string,
-  options: { method?: string; body?: unknown } = {},
+  options: {
+    method?: string;
+    body?: unknown;
+    previous?: { tag: string; value: T };
+    onTag?: (tag: string) => void;
+  } = {},
 ): Promise<T> {
+  const headers = new Headers();
+  if (options.body !== undefined)
+    headers.set("Content-Type", "application/json");
+  if (actorHeader) headers.set("X-Grease-Actor", actorHeader);
+  if (options.previous?.tag) headers.set("If-None-Match", options.previous.tag);
   const response = await fetch(path, {
     method: options.method ?? "GET",
     credentials: "same-origin",
-    headers:
-      options.body === undefined
-        ? undefined
-        : { "Content-Type": "application/json" },
+    headers,
+    signal: options.method ? undefined : AbortSignal.timeout(15000),
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
+  if (response.status === 304 && options.previous)
+    return options.previous.value;
+  if (response.status === 401 || response.status === 403)
+    window.dispatchEvent(new Event(checkSessionEvent));
   const payload: unknown = await response.json();
   if (!response.ok) {
     const details = payload as Partial<ProblemDetails> & {
@@ -29,5 +49,6 @@ export async function platformRequest<T>(
       },
     );
   }
+  options.onTag?.(response.headers.get("ETag") ?? "");
   return payload as T;
 }

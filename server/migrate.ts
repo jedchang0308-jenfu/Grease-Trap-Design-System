@@ -1,30 +1,8 @@
-import { createHash } from "node:crypto";
+import { migrationPlan } from "./migration-plan";
 import { readFile } from "node:fs/promises";
 import { connectDatabase } from "./db";
 import { transaction } from "./auth/session";
-import type { PoolClient } from "pg";
 import { adoptExistingBaseline } from "./local-adoption";
-
-async function applyFile(client: PoolClient, name: string, filename: string) {
-  const sql = await readFile(filename, "utf8");
-  const checksum = createHash("sha256")
-    .update(sql.replaceAll("\r\n", "\n"))
-    .digest("hex");
-  const previous = await client.query(
-    "SELECT sha256 FROM grease_trap_core.migration_ledger WHERE name=$1",
-    [name],
-  );
-  if (previous.rowCount) {
-    if (previous.rows[0].sha256 !== checksum)
-      throw new Error("Applied migration changed: " + name);
-    return;
-  }
-  await client.query(sql);
-  await client.query(
-    "INSERT INTO grease_trap_core.migration_ledger(name,sha256) VALUES ($1,$2)",
-    [name, checksum],
-  );
-}
 
 export async function applyMigrations(
   options: { adoptExisting?: boolean } = {},
@@ -42,26 +20,29 @@ export async function applyMigrations(
         "CREATE TABLE IF NOT EXISTS grease_trap_core.migration_ledger (name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
       );
       if (options.adoptExisting) await adoptExistingBaseline(client);
-      for (const name of [
-        "001_cases.sql",
-        "002_platform_sessions.sql",
-        "003_session_scope_audit.sql",
-        "004_local_persistent_sessions.sql",
-      ]) {
-        await applyFile(client, name, "db/migrations/" + name);
-      }
-      if (process.env.GREASE_TRAP_ENVIRONMENT === "local") {
+      const local = process.env.GREASE_TRAP_ENVIRONMENT === "local";
+      const ledger = await client.query<{ name: string; sha256: string }>(
+        "SELECT name,sha256 FROM grease_trap_core.migration_ledger ORDER BY applied_at,name",
+      );
+      const plan = await migrationPlan(ledger.rows, local);
+      const apply = async (localOnly: boolean) => {
+        for (const item of plan) {
+          if (
+            item.name.startsWith("local/") !== localOnly ||
+            item.disposition !== "PENDING"
+          )
+            continue;
+          await client.query(item.sql);
+          await client.query(
+            "INSERT INTO grease_trap_core.migration_ledger(name,sha256) VALUES ($1,$2)",
+            [item.name, item.expectedSha256],
+          );
+        }
+      };
+      await apply(false);
+      if (local) {
         await client.query(await readFile("db/local/standalone.sql", "utf8"));
-        await applyFile(
-          client,
-          "local/002_app_administrator.sql",
-          "db/local/002_app_administrator.sql",
-        );
-        await applyFile(
-          client,
-          "local/003_legacy_case_number_compatibility.sql",
-          "db/local/003_legacy_case_number_compatibility.sql",
-        );
+        await apply(true);
       }
     });
   } finally {
