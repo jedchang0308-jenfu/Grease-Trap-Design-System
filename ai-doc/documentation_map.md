@@ -25,6 +25,7 @@
 | [project_overview.md](project_overview.md)                            | End-State 權威   | 架構、scope、風險          |
 | [dev_task.md](dev_task.md)                                            | 唯一 DEV 入口    | 狀態、acceptance、re-entry |
 | [SPEC-004](specs/SPEC-004-jenfu-platform-onboarding.md)                | 接入契約         | Jenfu Platform 入口、授權、新舊版並行驗收 |
+| [DEV-038 長期健康驗收](specs/SPEC-004-jenfu-platform-onboarding.md#cases-login-health) | 登入與案件 | 新版 Portal、案件書籤、權限與舊版隔離 |
 | [ADR-013](decisions/ADR-013-parallel-platform-application.md)         | 已定案           | 雙系統與資料責任           |
 | [ADR-012](decisions/ADR-012-immutable-case-revision-subcollection.md) | Active           | 歷史版本資料與交易架構     |
 | [SPEC-003](specs/SPEC-003-case-version-history.md)                    | Feature Contract | 歷史版本產品與技術邊界     |

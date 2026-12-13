@@ -11,6 +11,8 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
   const n = Number(process.env.GREASE_SAMPLES ?? 20);
   const seconds = Number(process.env.GREASE_SOAK_SECONDS ?? 0);
   const paired = process.env.GREASE_PAIRED === "true";
+  const bookmarks = process.env.GREASE_BOOKMARK_PAIRS === "true";
+  assert(!bookmarks || seconds === 0);
   assert(
     Number.isInteger(n) && n > 0 && Number.isFinite(seconds) && seconds >= 0,
   );
@@ -176,6 +178,7 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
       n,
       seconds,
       paired,
+      bookmarks,
       pg: db.rows[0].pg,
       browser: browser.version(),
       poolMax: pool.options.max,
@@ -236,7 +239,23 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
     const sqlAfter = await stats();
     await log({ ordinaryUpstream: sqlAfter.upstream - sqlBefore.upstream });
     assert(sqlBefore.upstream > 0 && sqlAfter.upstream === sqlBefore.upstream);
-    if (paired && !seconds) {
+    if (bookmarks) {
+      // Keep the same signed-in browser. Measure only the bookmark, without
+      // a preceding SSO, list navigation or user population change.
+      for (let i = 0; i < n; i++) {
+        const order = i % 2 ? ["history10", "normal"] : ["normal", "history10"];
+        for (const group of order) {
+          if (group === "history10") await archive(2, 10);
+          await log({ group, offset: i, before: await stats() });
+          await journey(page, group, i, "bookmark", id);
+          await log({ group, offset: i, after: await stats() });
+          if (group === "history10")
+            await pool.query(
+              "DELETE FROM grease_trap_core.case_revisions WHERE revision_no>1",
+            );
+        }
+      }
+    } else if (paired && !seconds) {
       // Rotate order to avoid comparing different host-load windows.
       const groups = ["normal", "history10", "users5"];
       for (let i = 0; i < n; i++) {
@@ -256,7 +275,7 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
         }
       }
     } else await batch("normal", n);
-    if (!seconds && !paired) {
+    if (!seconds && !paired && !bookmarks) {
       await archive(2, 10);
       await batch("history10", n);
       await pool.query(
@@ -266,7 +285,7 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
       await grow(10, 69);
       await batch("users5", n);
     }
-    if (!seconds && process.env.GREASE_SERIAL_ONLY !== "true") {
+    if (!seconds && !bookmarks && process.env.GREASE_SERIAL_ONLY !== "true") {
       const pages = await Promise.all(ids.map(() => browser.newPage()));
       await Promise.all(
         pages.map((p, i) => journey(p, "concurrent", i, "switch", ids[i], i)),

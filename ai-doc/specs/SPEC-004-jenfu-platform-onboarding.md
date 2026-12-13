@@ -2,6 +2,32 @@
 
 **DEV-038 · 獨立新版與舊版並行 · 2026-11-30**。使用者指定 Platform「其他」分類啟動獨立新版，使用 Platform 登入與新版後端。現行 Firebase Hosting、匿名登入、Firestore 和舊網址持續使用。兩端案件各自保存，切換日及既有案件移轉由使用者後續決定。
 
+<a id="cases-login-health"></a>
+
+## DEV-038 · 新版案件入口與登入後讀取（2026-12-13）
+
+**P1 · DEV-038**　來源 ID [`JENFU/DEV-015#six-app-health`](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
+
+**接手基線。** [DEV-038 交接紀錄](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/blob/codex/firebase-refactor/ai-doc/reports/DEV-038-shared-sso-20261211.md#production-logout-20261212)記載正式登出修正 [#12](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/12) 與已驗範圍。12/11 隔離 Portal 點入單筆 2,023 ms，發碼、換碼、全清單為 1／1／0。12/12 正式驗到登出、空清單及 `/cases/new` 書籤返回。該路徑是建立頁，已保存案件讀回僅有隔離證據。此次只處理新版。
+
+### 實作範圍
+
+1. 從 Platform「其他」選油脂截留器，依註冊的 `grease-trap` 和既有 v5 交接進入 [SSO](../../server/auth/sso.ts)，以[本站 Session](../../server/auth/session.ts)記錄必要資格與期限。有效本站登入重開直接讀資料，無登入保留合法目標並回到原案件。合併重複 Session 讀取，身分確認後載入有資格同仁共用的案件清單。案件詳情、歷史、報告與未開啟計算模組按需取得。
+2. [案件 API](../../server/app.ts)每次核對身分與有效資格，維持同仁共用，建立者僅供追溯，日常操作上游授權 SQL／HTTP 均為 0。逾時時提示重試，不清除有效登入、不把失敗當空清單。背景頁不輪詢完整清單，回前景依版本及有效性更新。切換使用者清除舊 Session 的顯示結果與未共用草稿，重新以當前資格讀取共用案件。
+3. 沿現有資料庫變更清單和啟動器核對必要差距。保留本機既存資料採納、歷史來源與摘要驗證。若已有等效機制只附證據，無須新增共用框架。僅在新版切換及相容回復均驗過後退役新版內部重複路徑。舊 Firebase 網址、匿名登入、Firestore、原案件、報表與計算公式維持原樣，本輪無移轉或下架。
+
+### 可重現驗收
+
+- 用 `tests/integration/platform-session.pg.test.ts`、`tests/integration/platform-cases.pg.test.ts` 及隔離 PostgreSQL 準備有資格的 A、B、無資格 C 及空庫。依使用者決策，A 建案後 B 從 Portal 進 `/cases`，`/api/auth/session` 200，`/api/cases` 顯示同一共用案件，原書籤、歷史與報告均可讀。C 無資格、B 撤權後，入口、舊書籤與 API 均不得洩漏案件資料。空清單、無權、來源中斷各自顯示。
+- 沿[單一目標驗收](#shared-target-sso)驗撤回、停用、到期、版本變更及無關 App 改動。另驗登出 303 後舊 Session 401、合法深連結能重新登入、暫時 503 可復原且無重導循環。取同一案件前後資料比對，驗登入優化未改動業務結果。
+- 已登入重開、跨站、切頁 p50／p95 分別 ≤1／2 秒、1.5／3 秒、300／800 ms。分報清單就緒與案件開啟。正式有權使用者尚無既存案件時保留缺樣，不為驗收建立正式案件或借他人資料。
+
+### 候選與回復
+
+[本輪證據、成長測試與重跑入口](../reports/DEV-038-shared-sso-20261211.md#cases-health-20261213)。一般同仁與精確指派本 App 的管理員沿用同一資格。「共用」限已保存的案件及其歷史。分頁切換身分後，畫面與未送出的草稿須重新隔離。案件 API 的身分提示僅可用於拒絕不一致的請求，授權仍以本站 Session 與交易鎖為準。
+
+新版清單使用 `GET /api/cases?view=summary-v1`，僅回傳顯示與篩選欄位。有效身分再次回到前景時帶上該分頁的 ETag，權限核對後才可回 304。未指定 view 的原格式仍供舊客戶端與驗收工具使用，舊版後端忽略新參數時前端可沿用完整回應中的同名欄位。未修改 SQL，維持 001–004 與本機專用清單。退役完整清單前由本站核對消費端、整個背景週期及可回復映像。本輪不切流，不將 12/12 正式舊映像視為可讀新版 Session 結構的回復證據。
+
 <a id="shared-target-sso"></a>
 
 ## DEV-038 · Platform 單一目標 SSO 的油脂截留器驗收（2026-12-11）
