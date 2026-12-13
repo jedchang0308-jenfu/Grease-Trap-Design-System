@@ -10,6 +10,7 @@ import type { SsoConfig } from "../../server/auth/sso";
 export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
   const n = Number(process.env.GREASE_SAMPLES ?? 20);
   const seconds = Number(process.env.GREASE_SOAK_SECONDS ?? 0);
+  const paired = process.env.GREASE_PAIRED === "true";
   assert(
     Number.isInteger(n) && n > 0 && Number.isFinite(seconds) && seconds >= 0,
   );
@@ -174,6 +175,7 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
     await log({
       n,
       seconds,
+      paired,
       pg: db.rows[0].pg,
       browser: browser.version(),
       poolMax: pool.options.max,
@@ -191,6 +193,11 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
       CROSS JOIN LATERAL(SELECT gen_random_uuid() uid WHERE i>0 AND case_group_id IS NOT NULL) u`,
         [from, to],
       );
+    // Reserve room for 10 synthetic archives per current case. Only row
+    // cardinality is under test here; revision/report correctness has its own
+    // transaction fixtures in platform-cases.pg.test.ts.
+    await pool.query(`UPDATE grease_trap_core.cases SET revision_no=11,version=11,
+       document=document||'{"revisionNo":11,"version":11}'::jsonb`);
     await archive(1, 1);
     const id = ids[0];
     const record = async () =>
@@ -201,14 +208,14 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
         )
       ).rows[0].document;
     const before = await record();
-    const batch = async (group: string, count: number) => {
-      await log({ group, before: await stats() });
-      for (let i = 0; i < count; i++) {
+    const batch = async (group: string, count: number, offset = 0) => {
+      await log({ group, offset, before: await stats() });
+      for (let i = offset; i < offset + count; i++) {
         await journey(page, group, i, "switch", id);
         await journey(page, group, i, "reopen", id);
         await journey(page, group, i, "bookmark", id);
       }
-      await log({ group, after: await stats() });
+      await log({ group, offset, after: await stats() });
     };
     await batch("warmup", 2);
     const direct = async (p: Page) =>
@@ -229,8 +236,27 @@ export async function runHealth(pool: Pool, config: SsoConfig, file: string) {
     const sqlAfter = await stats();
     await log({ ordinaryUpstream: sqlAfter.upstream - sqlBefore.upstream });
     assert(sqlBefore.upstream > 0 && sqlAfter.upstream === sqlBefore.upstream);
-    await batch("normal", n);
-    if (!seconds) {
+    if (paired && !seconds) {
+      // Rotate order to avoid comparing different host-load windows.
+      const groups = ["normal", "history10", "users5"];
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < 3; j++) {
+          const group = groups[(i + j) % 3];
+          if (group === "history10") await archive(2, 10);
+          if (group === "users5") await grow(10, 69);
+          await batch(group, 1, i);
+          if (group === "history10")
+            await pool.query(
+              "DELETE FROM grease_trap_core.case_revisions WHERE revision_no>1",
+            );
+          if (group === "users5")
+            await pool.query(
+              "DELETE FROM orgmaster_contract.fixture_grants WHERE principal_id ~ '^p[1-6][0-9]$'",
+            );
+        }
+      }
+    } else await batch("normal", n);
+    if (!seconds && !paired) {
       await archive(2, 10);
       await batch("history10", n);
       await pool.query(
