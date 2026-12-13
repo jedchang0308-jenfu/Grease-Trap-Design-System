@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   BrowserRouter,
   Link,
@@ -10,11 +10,36 @@ import {
 import { AuthProvider } from "@/ui/auth/auth-provider";
 import { CasesList } from "@/ui/cases/cases-list";
 
-const CaseWorkbench = lazy(() =>
-  import("@/ui/cases/case-workbench").then((m) => ({
-    default: m.CaseWorkbench,
-  })),
-);
+// A deep link should start its data read as soon as the module arrives.
+// Waiting for a second Suspense reveal after auth delayed this by ~300 ms.
+function CaseWorkbench({ caseId }: { caseId: string }) {
+  const [Workbench, setWorkbench] =
+    useState<typeof import("@/ui/cases/case-workbench").CaseWorkbench>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void import("@/ui/cases/case-workbench").then(
+      (module) => {
+        if (active) setWorkbench(() => module.CaseWorkbench);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (failed)
+    return (
+      <button onClick={() => window.location.reload()}>重新載入案件</button>
+    );
+  return Workbench ? (
+    <Workbench key={caseId} caseId={caseId} />
+  ) : (
+    <div role="status">載入案件中…</div>
+  );
+}
 const CaseHistoryDetail = lazy(() =>
   import("@/ui/cases/case-history-detail").then((m) => ({
     default: m.CaseHistoryDetail,
