@@ -19,7 +19,7 @@
 ## 總任務清單
 
 - ◐ DEV-038 [交付點] [正式登出／合法書籤通過；正式已保存案件無樣本] 油脂截留器計算系統接入 Jenfu Platform
-  - **2026-12-14 · [本站維護與回復工具](reports/DEV-038-shared-sso-20261211.md#release-guard)**　產品 65433a78 已合併、映像已讀回。工具獨立驗證，維護、正式遷移及切流待主控時窗。
+  - **2026-12-14 · [本站維護與回復工具](reports/DEV-038-shared-sso-20261211.md#release-guard)**　產品 65433a78 映像不變。初版維護標籤公開健康檢查 404，原版仍 100%。雙路徑修復已隔離驗證，待主控安排替換 0% 標籤、正式遷移及切流。
   - **2026-12-14 · [003、004 與舊版回復](reports/DEV-038-shared-sso-20261211.md#upgrade-rollback-1214)**　PG17 隔離升級與回復讀取通過。修正非本機入口接受無期限整合 Session 的缺口。現役 Job 尚無 inspect，正式尚未變更。
   - **2026-12-14 · 七站容量**　[本站配額](specs/SPEC-004-jenfu-platform-onboarding.md#seven-site-capacity)與[正式讀回、隔離自查](reports/DEV-038-shared-sso-20261211.md#seven-site-capacity)。現役一個可連線修訂、實例上限 1，正式來源及候選 runtime 池上限均為 2。隔離 PG 峰值 2，排隊、回滾、歸還通過。七站整體驗收由 Platform 主控彙整。
   - **2026-12-13～14 · P1**　[新版案件入口與登入後讀取](specs/SPEC-004-jenfu-platform-onboarding.md#cases-login-health) · [草稿 #14](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/14)。有資格同仁共用、無資格及撤權拒讀均符合預期。[隔離耐久與權限對照](reports/DEV-038-shared-sso-20261211.md#cases-health-20261213)記錄 6 小時含收尾共 1,567 次操作無錯，已清理。原啟動器記失敗，末次資料比對未執行。原五連線測具十人補驗 10/10，歷史十倍混合旅程書籤 p95 首批 +14.4%、補驗 −1.4%。正式已保存案件仍缺樣，待主控審查，未發布。

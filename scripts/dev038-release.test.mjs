@@ -21,6 +21,7 @@ const retired = {
   revisionReason: "RETIRED",
 };
 const active = { type: "Active", state: success };
+const healthy = { type: "ContainerHealthy", state: success };
 const ready = { type: "Ready", state: success };
 const state = {
   etag: "test",
@@ -103,20 +104,59 @@ function apply(s, { body }) {
   }
   s.service.trafficStatuses = body.traffic.map((t) => ({
     ...t,
+    ...(t.tag
+      ? {
+          uri:
+            "https://" + t.tag + "---grease-trap-prod-56gnizku7q-de.a.run.app",
+        }
+      : {}),
     revision: t.revision ?? body.template.revision,
   }));
   for (const r of s.revisions)
     r.conditions = [
       ready,
+      healthy,
       s.service.trafficStatuses.some((t) => prefix + t.revision === r.name)
         ? active
         : retired,
     ];
 }
+function maintenanceGet(url, options) {
+  assert.equal(options.redirect, "manual");
+  assert.equal(options.credentials, "omit");
+  assert.equal(
+    new URL(url).origin,
+    "https://maintenance---grease-trap-prod-56gnizku7q-de.a.run.app",
+  );
+  return url.endsWith("/maintenance-ready")
+    ? new Response("holding")
+    : new Response("系統維護中，請稍後再試。", {
+        status: 503,
+        headers: { "Cache-Control": "no-store", "Retry-After": "60" },
+      });
+}
+function applicationGet(url) {
+  const headers = { "X-Grease-Login-Mode": "integrated" };
+  if (new URL(url).pathname === "/cases")
+    return new Response(
+      '<title>油脂截留器設計計算系統</title><div id="root"></div>',
+      { headers: { ...headers, "Content-Type": "text/html" } },
+    );
+  if (url.includes("/jenfu-sso/start"))
+    return new Response("", {
+      status: 303,
+      headers: {
+        ...headers,
+        Location:
+          "https://jenfu-platform-prod-9536592944.asia-east1.run.app/api/sso/authorize?redirect_uri=https://grease-trap-prod-9536592944.asia-east1.run.app/api/auth/jenfu-sso/callback",
+      },
+    });
+  return new Response("", { status: 401, headers });
+}
 async function maintenance() {
   const s = init();
   apply(s, await planStep("prepare-hold", s));
-  apply(s, await planStep("drain", s));
+  apply(s, await planStep("drain", s, [], maintenanceGet));
   return s;
 }
 async function inspect(s, n) {
@@ -229,7 +269,30 @@ test("Holding command needs only node:http and never serves business data", asyn
   await once(server, "listening");
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
-    assert.equal((await fetch(origin + "/healthz")).status, 200);
+    for (const path of ["/healthz", "/maintenance-ready"]) {
+      const r = await fetch(origin + path);
+      assert.equal(r.status, 200);
+      assert.equal(await r.text(), "holding");
+    }
+    const s = init();
+    apply(s, { body });
+    const seen = [];
+    await planStep("drain", s, [], (url, options) => {
+      const { pathname, search } = new URL(url);
+      seen.push(pathname);
+      return fetch(origin + pathname + search, options);
+    });
+    assert.deepEqual(seen, [
+      "/maintenance-ready",
+      "/",
+      "/cases",
+      "/login",
+      "/api/cases",
+      "/api/auth/session",
+      "/api/cases",
+      "/api/auth/jenfu-sso/start",
+      "/api/auth/jenfu-sso/callback",
+    ]);
     for (const path of [
       "/api/auth/session",
       "/api/cases",
@@ -252,7 +315,7 @@ test("Traffic remains on the original until drain, final switch and rollback nev
   const cancel = structuredClone(s);
   apply(cancel, await planStep("cancel-hold", cancel));
   assert.equal((await planStep("verify-original", cancel)).poolMax, 2);
-  apply(s, await planStep("drain", s));
+  apply(s, await planStep("drain", s, [], maintenanceGet));
   await assert.rejects(planStep("migrate", s, []), /job binding/);
   Object.assign(s.job, (await planStep("bind", s)).body);
   assert.deepEqual(s.job.template.template.containers[0].args, ["inspect"]);
@@ -272,14 +335,118 @@ test("Traffic remains on the original until drain, final switch and rollback nev
   apply(s, await planStep("stage", s, after));
   assert.equal(s.service.trafficStatuses[0].percent, 100);
   await assert.rejects(planStep("restore", s));
-  apply(s, await planStep("promote", s, after));
-  assert.equal((await planStep("verify", s, after)).poolMax, 2);
+  for (const get of [
+    undefined,
+    () => new Response("", { status: 404 }),
+    () => new Response("holding"),
+    (url) =>
+      url.includes("/session")
+        ? new Response("", { status: 200 })
+        : applicationGet(url),
+  ])
+    await assert.rejects(planStep("promote", s, after, get));
+  apply(s, await planStep("promote", s, after, applicationGet));
+  await assert.rejects(
+    planStep("verify", s, after, () => new Response("", { status: 404 })),
+  );
+  assert.equal((await planStep("verify", s, after, applicationGet)).poolMax, 2);
   await assert.rejects(planStep("restore", s));
   apply(s, await planStep("drain", s));
   apply(s, await planStep("restore", s));
   assert.equal((await planStep("verify-original", s)).serving, original);
 });
 
+test("Generation 5 failed maintenance can only be replaced at zero percent with the current etag", async () => {
+  const s = init();
+  const request = await planStep("prepare-hold", s);
+  const previous = structuredClone(request);
+  previous.body.template.revision = "grease-trap-prod-hold-65433a78";
+  const args = previous.body.template.containers[0].args;
+  args[2] = args[2].replace(
+    '(req.url==="/healthz"||req.url==="/maintenance-ready")&&req.method==="GET"',
+    'req.url==="/healthz"',
+  );
+  apply(s, previous);
+  Object.assign(s.service, {
+    generation: "5",
+    observedGeneration: "5",
+    etag: "current",
+    traffic: [
+      request.body.traffic[0],
+      { type: "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST", tag: "maintenance" },
+    ],
+  });
+  await assert.rejects(
+    planStep("drain", s, [], maintenanceGet),
+    /failed maintenance/,
+  );
+  for (const change of [
+    (x) => (x.service.etag = ""),
+    (x) => (x.service.generation = x.service.observedGeneration = "6"),
+    (x) => (x.service.traffic[0].percent = 99),
+    (x) => (x.service.trafficStatuses[1].percent = 100),
+    (x) => (x.service.trafficStatuses[1].uri = "https://wrong.invalid"),
+    (x) => (x.service.template.timeout = "12s"),
+    (x) => (x.revisions[1].containers[0].args[2] += " "),
+    (x) => (x.revisions[1].containers[0].resources.cpuIdle = false),
+    (x) => (x.revisions[1].containers[0].startupProbe.httpGet.port = 4000),
+    (x) => (x.revisions[1].conditions = [ready, active]),
+    (x) => (x.revisions[1].vpcAccess = {}),
+    (x) => (x.job.template.template.containers[0].args = ["inspect"]),
+  ]) {
+    const altered = structuredClone(s);
+    change(altered);
+    await assert.rejects(planStep("replace-hold", altered));
+  }
+  const replacement = await planStep("replace-hold", s);
+  assert.equal(replacement.body.etag, "current");
+  assert.deepEqual(replacement.body.traffic, request.body.traffic);
+  assert.equal(
+    replacement.body.template.revision,
+    "grease-trap-prod-hold-65433a78-r2",
+  );
+  apply(s, replacement);
+  await assert.rejects(planStep("replace-hold", s));
+  s.revisions[1].conditions = [ready, active, healthy];
+  await assert.rejects(planStep("drain", s, [], maintenanceGet));
+  s.revisions[1].conditions = [ready, retired];
+  await planStep("drain", s, [], maintenanceGet);
+});
+test("Drain requires native probe, exact public 200 and all maintenance denials", async () => {
+  const s = init();
+  apply(s, await planStep("prepare-hold", s));
+  await assert.rejects(planStep("drain", s), /public GET/);
+  for (const [path, response] of [
+    ["/maintenance-ready", new Response("holding", { status: 404 })],
+    ["/maintenance-ready", new Response("holding\n")],
+    [
+      "/maintenance-ready",
+      new Response("holding", { headers: { "Set-Cookie": "unwanted" } }),
+    ],
+    ["/login", new Response("", { status: 404 })],
+    [
+      "/cases",
+      new Response("系統維護中，請稍後再試。", {
+        status: 503,
+        headers: { "Cache-Control": "no-store" },
+      }),
+    ],
+    ["/api/auth/session", new Response("unexpected")],
+    ["/api/auth/jenfu-sso/start", new Response("", { status: 303 })],
+  ])
+    await assert.rejects(
+      planStep("drain", s, [], (url, options) =>
+        new URL(url).pathname === path
+          ? response
+          : maintenanceGet(url, options),
+      ),
+    );
+  s.revisions[1].conditions = [ready, active];
+  await assert.rejects(
+    planStep("drain", s, [], maintenanceGet),
+    /native startup probe/,
+  );
+});
 test("No empty drain, stale tags, hidden revision, additional instance or job", async () => {
   for (const mutate of [
     (s) => (s.revisions[0].conditions = [ready, active]),
