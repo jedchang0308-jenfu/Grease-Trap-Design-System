@@ -199,7 +199,7 @@ export function createApp(
       if (path === "/api/auth/session" && method === "GET") {
         res.setHeader("X-Grease-Login-Mode", mode);
         const actor = await transaction(pool, (db) =>
-          sessionActor(db, token, mode),
+          sessionActor(db, token, config.local?.mode),
         );
         if (actor.persistenceMode === "local-unbounded")
           res.setHeader(
@@ -220,7 +220,7 @@ export function createApp(
       if (/^\/api\/cases(?:\/|$)/.test(path)) {
         const body = method === "GET" ? undefined : await bodyOf(req);
         const value = await transaction(pool, async (client) => {
-          const actor = await sessionActor(client, token, mode);
+          const actor = await sessionActor(client, token, config.local?.mode);
           // A tab can outlive the identity which rendered its draft.
           const expected = req.headers["x-grease-actor"];
           if (

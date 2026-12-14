@@ -1036,6 +1036,16 @@ it.skipIf(!url)(
         },
       });
 
+      // Both apps use the same fixture database. A local lifetime must not
+      // become valid in the deployed app even under its own cookie name.
+      for (const path of ["/api/auth/session", "/api/cases?view=summary-v1"]) {
+        const response = await fetchApp(path, {
+          headers: { cookie: sessionCookie + "=" + jointToken },
+        });
+        expect.soft(response.status, path).toBe(401);
+        expect.soft(response.headers.has("set-cookie"), path).toBe(false);
+      }
+
       const googleStart = beginLogin(integratedConfig, "/cases");
       const googleState = new URL(googleStart.target).searchParams.get(
         "state",

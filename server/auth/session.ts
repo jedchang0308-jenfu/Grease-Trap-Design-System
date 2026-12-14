@@ -201,9 +201,10 @@ async function issueSession(
 export async function sessionActor(
   client: PoolClient,
   token: string,
-  mode: SessionMode = "integrated",
+  localMode?: SessionMode,
 ) {
   if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) throw httpError(401, "請重新登入。");
+  const mode = localMode ?? "integrated";
   const tokenHash = digest(token);
   const query =
     "SELECT principal_id, employee_id,case_access,identity_source,identity_issuer,persistence_mode,expires_at FROM grease_trap_core.sessions WHERE token_hash=$1 AND session_mode=$2 AND (persistence_mode='local-unbounded' OR expires_at > clock_timestamp())";
@@ -218,7 +219,10 @@ export async function sessionActor(
   );
   if (!locked.rowCount) throw httpError(401, "請重新登入。");
   const current = (await client.query(query, [tokenHash, mode])).rows[0];
-  if (!current) throw httpError(401, "請重新登入。");
+  // Local and deployed SSO both use "integrated". Only an explicit local
+  // configuration may accept a session without an expiry.
+  if (!current || (!localMode && current.persistence_mode !== "finite"))
+    throw httpError(401, "請重新登入。");
   return {
     id: String(current.principal_id),
     displayName: String(current.employee_id),

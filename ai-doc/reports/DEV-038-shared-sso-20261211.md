@@ -1,5 +1,30 @@
 # DEV-038 共用 SSO 消費端驗收
 
+<a id="upgrade-rollback-1214"></a>
+
+## 2026-12-14 既存案件升級與舊版回復
+
+12:25 台北唯讀確認現役仍是下節所列唯一修訂。Artifact Registry 回傳的 OCI 索引 `b859da50…` 內容雜湊相符，唯一 Linux AMD64 子映像為 `d78f32db…`，對應現役修訂。既有 Job 映像 `076dbbd9…` 預設參數為 `migrate`，task 與 parallelism 各 1、重試 0、未結束執行 0。此映像沒有 `inspect`。本機查核身分可讀與更新服務、讀取與更新 Job、執行 Job 及覆寫參數。只查權限，未執行雲端工作，未驗證發布身分的完整權限。
+
+**首次失敗與修正。** 在共用同一隔離測試庫的兩個應用設定下，將本機整合登入的無期限值用正式 Cookie 名稱送出。`605967051` 的 Session 與摘要均回 200 並續發 Cookie。兩者同為 integrated，原讀取未區分是否為本機設定。改由 [HTTP 入口](../../server/app.ts) 只傳明確的 local 設定，[Session 讀取](../../server/auth/session.ts) 在鎖後拒絕非本機的非 finite 紀錄。[同一測試](../../tests/integration/platform-session.pg.test.ts) 修正後兩者均為 401 且沒有續發，本機無期限、任用期限和撤權仍通過。這是合成資料共庫測試，未發現正式環境有此類資料的證據。
+
+**PG 17.12 隔離演練。** 使用 `1d33d085` Git 來源及 `605967051` 加本次兩個 server 檔案修正。Node 24.12.0，僅 loopback。以本機傳輸替代 Cloud SQL Connector，使用分開的受限 runtime、migrator 登入與角色，依 inspect 要求在拋棄式叢集內使用同名資料庫。中央換碼與資格為合成投影，應用 HTTP、v5 驗證、SQL 交易、稽核觸發器與撤權函式均為真實執行。每次換版先關閉舊池。
+
+| 階段 | 觀察 |
+| --- | --- |
+| 舊版 | 001、002 套用後以有限期登入建案、計算、匯出並封存第一版，建立第二版。 |
+| inspect → migrate → inspect | 兩次唯讀檢查均通過。待套用僅 003、004，完成後為空。001、002 名稱、雜湊、時間及案件與封存內容均未變。新增五欄、稽核表及一個觸發器，沒有補造舊稽核、local ledger 或本機人員表。 |
+| 新版 | 舊登入到期時間不變，新登入受來源期限限制。有權同事讀到同案及封存版。無資格不發 Session，未登入直接取案 401。撤權刪除一筆 Session，讀歷史 401，重登被拒。第二版計算寫入一筆 UPDATE，操作者、來源、issuer 及 version 5 相符，runtime 無稽核表讀改刪權。 |
+| 回復舊版 | 保留四筆 ledger。升級前登入、新版登入、回復後新登入皆可讀第二版、歷史清單及第一版。案件與封存雜湊和回復前一致，三筆登入均有期限，已撤權者仍拒絕。稽核仍一筆。舊版不設定 003 的稽核身分，回復期若要求逐筆留名，須維持停寫。未驗舊版寫案。 |
+
+正式模式的本機登入 POST 回 404，三種 local handoff 及既存庫採納均拒絕。原 CI 使用拋棄式 PG 測試本機功能，無部署步驟。正式 [Dockerfile](../../Dockerfile) 最終只複製建置產物、套件與核心 migrations，不複製本機啟動及匯入腳本或 db/local。[服務入口](../../server/main.ts) 不傳 local 設定，未掛入匯入器。本機功能的共用程式仍在來源中。沿用原同案 35 個 API 與 25 個書籤對照，未重跑全套或耐久。
+
+本機證據在 `output/local-data/dev038-upgrade-1214/`。首敗及修正見 `boundary-1/vitest.log`、`boundary-2/vitest.log`。`upgrade-1/results.json` SHA-256 為 `824bea0e93a4a11db43bb0beda894c8b1cae784e3fb9c04e81e848b7f536e5aa`，含兩版輸入及測試建置雜湊。收據 source 是變更前 HEAD，搭配檔案雜湊判讀。PG 資料目錄已移除、四埠釋放。
+
+既有 `605967051` 的獨立尖峰證據在 `output/local-data/dev038-seven-1214/luna-1/`。10 個合成身分共 400 組摘要加詳情，p95／p99 為 102.99／131.41 ms，峰值 2、最多等待 18、808 次借還相符。這次修正沿用原 SQL 與池，沒有重測尖峰。
+
+**待授權的正式順序。** 由主控核對當時的容量、可回復映像及來源，確認無未結束工作。依發布流程使用通過 CI、來源已綁定的同一候選映像，先透過不連 DB 的維護修訂讓舊版退役並確認無標籤。依[正式前置](../specs/SPEC-004-jenfu-platform-onboarding.md#seven-site-capacity)更新既有 Job，明確覆寫為 inspect，確認 ACL、checksum 與實際 pending，再限所需版本 migrate，inspect 確認無 pending 才啟用候選。Job 依序各占一條維運連線。結果不明先讀回，禁止盲重試。回復時同樣經維護修訂、候選退役、容量重核，再以原映像及實例上限 1 回復，保留 003、004。未建立正式候選映像，未查正式 ledger 或執行正式切換。
+
 <a id="seven-site-capacity"></a>
 
 ## 2026-12-14 七站容量 · 油脂截留器
