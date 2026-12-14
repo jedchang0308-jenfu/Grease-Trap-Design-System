@@ -1,5 +1,48 @@
 # DEV-038 共用 SSO 消費端驗收
 
+<a id="seven-site-capacity"></a>
+
+## 2026-12-14 七站容量 · 油脂截留器
+
+依 [SPEC-004 本站配額](../specs/SPEC-004-jenfu-platform-onboarding.md#seven-site-capacity) 核對。正式來源與草稿候選的 runtime 上限皆為 2，未調整產品或部署參數。本次新增候選 CI 與隔離測試，補上原五連線測具無法證明的排隊與回滾行為。
+
+### 正式環境唯讀盤點
+
+台北時間 11:06:44～11:06:51，`grease-trap-prod` 已就緒，服務與觀察到的 generation 均為 4。服務、範本及現役修訂最大實例皆為 1。唯一可連線修訂 `grease-trap-prod-logout-1d33d08` 承接 100%，單容器，未覆寫啟動命令或參數，沒有其他標籤。另兩個舊修訂 `00001-7p6`、`00002-5v6` 均為 Retired、無流量、無標籤。前者歷史上限為 2，不能直接恢復為可連線版本。
+
+| 讀回位置 | 映像 SHA-256 |
+| --- | --- |
+| 服務範本指定值，對應 [12/12 維護來源](#production-logout-20261212) | `b859da50f39e5574068aa9b074145c65fcb487354dcacdb178e2c16cc7b89121` |
+| 現役修訂容器 image 與 status.imageDigest，供七站核對 | `d78f32db0722801199fc0d465d39538cd526255893bef0d2fa9a824e42e3e7e4` |
+| 既有 `grease-trap-prod-migrate` 工作 | `076dbbd9c247ff5e9d0ed2147e82f9a42c1f461b17e9440895aebf6323c13ca7` |
+
+該工作為單容器、taskCount 1、parallelism 1，盤點時未結束的執行為 0。未啟動工作。這次僅讀本站 Cloud Run 中繼資料，沒有正式 SQL 連線數、CPU 或七站同時負載結果。正式切換前須重新讀回當時各站可呼叫與未退役修訂、所有未結束工作，由主控核對七站容量。
+
+### 來源與連線範圍
+
+- [正式維護來源 1d33d08](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/blob/1d33d085efc63f406899bb524c1c9dc3c4c10c5d/server/db.ts) 與候選 `f9571bf` 的[雲端連線](../../server/db.ts)均明訂 runtime 2、migrator 1。依前次發布紀錄、現役修訂與來源查核，未重新解包正式映像。[Dockerfile](../../Dockerfile) 直接啟動一個 Node 程序。[服務入口](../../server/main.ts)僅建立一次 runtime 池。Cloud SQL Connector 提供按需建立的 stream，沒有另開 pg Client 預熱。Session 與案件交易共用該池，[交易函式](../../server/auth/session.ts)在成功或回滾後歸還，回滾失敗則丟棄連線。SIGTERM 關閉 HTTP 後結束池與 Connector。
+- 同一入口的 serve、migrate 與候選新增的 inspect 互斥。雲端工作各使用一條維運連線。inspect 以 ROLLBACK 結束並釋放。未將候選 inspect 能力視為現行工作已具備。
+- [本機 prepare](../../server/local-host.ts) 的 owner 池上限 1，在進入本機遷移前已關閉。本機遷移池上限 2，服務就緒查詢沿用 runtime 池。[產生採納基線的 Client](../../scripts/generate-local-adoption-baseline.mjs) 只用於獨立測試庫，DEV-021 觀察與覆蓋工具各自使用一條本機連線，均未進入服務啟動路徑。此次測試建置資料用的 Client 在開啟 runtime 前已關閉。
+
+### 兩條連線的隔離自查
+
+[雲端設定測試](../../tests/unit/platform-pool.test.ts)替換 Connector 的外部呼叫，實際建立 pg 池，驗 runtime 2、migrator 1、尚無請求時連線 0，兩項均通過。[專用 PG 測試](../../tests/integration/platform-capacity.pg.test.ts)沿用本機 connectDatabase、受限 runtime 角色和 createApp。Node 24.12.0、PG 18.4，預置兩個合成 Session。建案人建立一案，另一位同仁在本機 HTTP 讀摘要後讀取同一案。
+
+| 測項 | 結果 |
+| --- | --- |
+| 空池建立至首個 Session 回應 | 單筆 105.16 ms，含啟動 loopback HTTP |
+| 5 批各 3 筆同時讀取，摘要至詳情 | 15/15，p95／p99 均為 32.74 ms，兩者均取第 15 筆排序值 |
+| 兩條均借出時透過原連線讀取 numbackends | PG 與池各 2，第三個請求等待 1，歸還後成功 |
+| 交易內刪除合成 Session 後故意引發 SQLSTATE 22012 | 回滾後原 Session 仍有效，38 次借出全部歸還，閒置 2、等候 0、關池後 0 |
+| 失敗、503、逾時、死鎖 | 均為 0，未見本次連線洩漏 |
+| 程序 CPU | 應用、測試與 HTTP 用戶端共用 Node，經過 324.64 ms，累計 CPU 391 ms，未量 DB CPU |
+
+首輪限制角色以 `pg_stat_activity.backend_type` 篩選得到 0，未進入讀取批次。改用獨立庫 `pg_stat_database.numbackends` 核對後在新庫通過。兩輪皆移除專用庫並確認埠釋放。本次量測不涵蓋 IAM 冷啟動、真實登入、瀏覽器繪製、長時間洩漏或正式 CPU 降幅。
+
+證據在獨立工作樹 `output/local-data/dev038-seven-1214/`。正式 `cloud-run.json` SHA-256 為 `8093251edd114e5839fb0b000f8bb671776c0b1b918cb12e807b741b137dd0b4`。首敗見 `dev-1/vitest.log`。通過批次見 `dev-2/inputs.json`、`receipt.json`、`metrics.json`（量測 SHA-256 `e39f2738413dcdf42d6af7dc3c62c455255e6edbd2023947b459e4ada0e4e59e`）。本機測試時基底為 `f9571bf`，新增測具以 inputs.json 綁定，前後雜湊無差異。
+
+**重現與回復。** 在專用 loopback PostgreSQL 建立全新空庫 `grease_capacity_test_<批次>`，需能建立本機測試角色。只對此庫設定 `GREASE_CAPACITY_TEST_DATABASE_URL`，執行 `node node_modules/vitest/vitest.mjs run tests/integration/platform-capacity.pg.test.ts --maxWorkers=1 --reporter=verbose`。獨立尖峰驗證另用新庫設定 `GREASE_CAPACITY_PEAK=true`，以十個不同合成 Session、20 批各 20 筆讀取執行，交主控協調，未計入上表。正式環境無本次變更需回復。後續若需還原，經不連 DB 的維護修訂、確認候選已退役且無標籤後，再依當時核實的相容映像與上限 1 恢復，禁止雙版本同時連線。
+
 <a id="cases-health-20261213"></a>
 
 ## 2026-12-13 新版共用案件入口（審查候選，未發布）
@@ -86,7 +129,7 @@
 
 首版候選與基底的 10 個不同帳號各 10/10，無逾時或 503。候選開案 2,242／3,051 ms，基底 1,157／2,090 ms。此為早期候選的併發觀察。末次單頁短觀察閒置 2 秒無請求。
 
-**2026-12-14 補驗未執行。** 自動審查認為專項驗證應由主控安排，在啟動隔離 PostgreSQL 與無視窗瀏覽器前拒絕執行。最新候選的十人並行登入及第二組 30 輪交錯混合旅程均無新樣本。保留原混合旅程書籤 p95 增幅 14.4% 的超標結果，單獨書籤增幅 1.1% 僅適用於同一登入下的對照。
+**2026-12-14 先前補驗與適用範圍。** 自動審查曾在啟動前拒絕補驗。後續經授權，在 `f9571bf` 使用 PG 18.4、無視窗 Chromium 149 與原本上限 5 的測具。不同身分並行登入開案 10/10，p50／p95 為 966／1,035 ms。另有三組各三條路徑各 30 筆，共 270/270，兩項均無 503，另計 6 筆暖機。普通／歷史十倍書籤 p95 為 72／71 ms，增幅 −1.4%，未重現首批 +14.4%。單獨書籤 +1.1% 僅供對照，無法將批次差異歸因於歷史量。末次案件文件相等只涵蓋本次短測。見 `output/local-data/dev038-20261214-concurrent-mixed/measurements.jsonl`（SHA-256 前 16 碼 `C6A16A28AD6B4888`）。上述瀏覽器驗收及六小時耐久均未量測兩條連線下的多人尖峰。
 
 輪替工具 `d8566e0` 以同一頁輪流執行普通、歷史放大、使用者放大，每輪調換順序。PG 合成現行版次固定為 11，封存列只供放大資料量。be6914f 產品的輪替樣本每組每路徑 30 筆，270/270 操作成功。三組依序跨站開案 p95 為 875、874、917 ms，重開 350、323、315 ms，書籤 381、494、388 ms。歷史組書籤增幅 29.7%，仍超標。量測後 Vitest 另掃到格式檢查的臨時 LF 副本，重建非空 schema 遭拒。此命令整體失敗，主測試逐筆保留供診斷。已刪除該臨時副本，後續一律使用新的空測試庫。
 
