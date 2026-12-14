@@ -1,0 +1,521 @@
+// DEV-038 release-window planner. No provider writes, deployment credentials or retries.
+// Supply fresh v2 readbacks after each operation, including after an ambiguous response.
+import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
+import { migrationPlan } from "../server/migration-plan.ts";
+
+const project = "jenfu-platform-prod";
+const site = "grease-trap-prod";
+const parent = "projects/" + project + "/locations/asia-east1";
+export const serviceName = parent + "/services/" + site;
+export const jobName = parent + "/jobs/" + site + "-migrate";
+const repo =
+  "asia-east1-docker.pkg.dev/" + project + "/grease-trap-release/app@sha256:";
+const old = site + "-logout-1d33d08";
+const activeImage =
+  repo + "d78f32db0722801199fc0d465d39538cd526255893bef0d2fa9a824e42e3e7e4";
+const legacyJob =
+  repo + "076dbbd9c247ff5e9d0ed2147e82f9a42c1f461b17e9440895aebf6323c13ca7";
+// Registry-verified Linux AMD64 manifest, not the multi-platform index.
+const image =
+  repo + "9ddc4b2ebae8c414e55131d57f5f0f6d51ec0a680faec441a40ca8499b4ec339";
+const hold = site + "-hold-65433a78";
+const candidate = site + "-app-65433a78";
+const account = (purpose) =>
+  site + "-" + purpose + "@" + project + ".iam.gserviceaccount.com";
+const ready = "CONDITION_SUCCEEDED";
+const revisionType = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION";
+const latestType = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST";
+const revisionPath = serviceName + "/revisions/";
+const traffic = (revision) => [{ type: revisionType, revision, percent: 100 }];
+const tag = (revision, label) => [
+  ...traffic(revision),
+  { type: latestType, tag: label, percent: 0 },
+];
+const noDbCode = `require("node:http").createServer((req,res)=>{
+ if(req.url==="/healthz"){res.writeHead(200);return res.end("holding")}
+ res.writeHead(503,{"Cache-Control":"no-store","Retry-After":"60","Content-Type":"text/plain; charset=utf-8"});
+ res.end("系統維護中，請稍後再試。")
+}).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
+function holdingTemplate() {
+  return {
+    revision: hold,
+    serviceAccount: account("runtime"),
+    scaling: { maxInstanceCount: 1 },
+    timeout: "10s",
+    maxInstanceRequestConcurrency: 20,
+    containers: [
+      {
+        name: "holding",
+        image,
+        command: ["node"],
+        args: ["--input-type=commonjs", "-e", noDbCode],
+        ports: [{ name: "http1", containerPort: 8080 }],
+        resources: { limits: { cpu: "1", memory: "256Mi" }, cpuIdle: true },
+        startupProbe: { httpGet: { path: "/healthz", port: 8080 } },
+      },
+    ],
+  };
+}
+function settled(obj, name) {
+  assert(
+    obj.name === name &&
+      obj.etag &&
+      obj.generation &&
+      obj.generation === obj.observedGeneration &&
+      !obj.reconciling &&
+      !obj.deleteTime &&
+      obj.terminalCondition?.state === ready,
+    "unsettled resource",
+  );
+}
+function checkHold(r) {
+  const c = r.containers[0],
+    expected = holdingTemplate().containers[0];
+  assert(
+    !r.vpcAccess &&
+      !r.volumes?.length &&
+      !c.env?.length &&
+      !c.volumeMounts?.length &&
+      !c.workingDir &&
+      !c.dependsOn?.length &&
+      !r.scaling.minInstanceCount,
+    "holding isolation",
+  );
+  assert(
+    c.name === expected.name &&
+      c.image === image &&
+      isDeepStrictEqual(c.command, expected.command) &&
+      isDeepStrictEqual(c.args, expected.args) &&
+      c.startupProbe?.httpGet?.path === "/healthz" &&
+      isDeepStrictEqual(c.ports, expected.ports),
+    "holding command",
+  );
+}
+function checkApp(r, expected) {
+  const c = r.containers[0];
+  assert(
+    c.image === expected &&
+      !c.command?.length &&
+      !c.args?.length &&
+      r.vpcAccess &&
+      !r.volumes?.length &&
+      !c.volumeMounts?.length,
+    "runtime binding",
+  );
+  assert(
+    isDeepStrictEqual(c.env.map((e) => e.name).sort(), [
+      "APP_ORIGIN",
+      "GREASE_TRAP_COOKIE_KEY",
+      "GREASE_TRAP_ENVIRONMENT",
+      "IDENTITY_ISSUER",
+      "PLATFORM_ORIGIN",
+    ]) &&
+      c.env.find((e) => e.name === "GREASE_TRAP_ENVIRONMENT").value ===
+        "prod" &&
+      c.env.find((e) => e.name === "GREASE_TRAP_COOKIE_KEY").valueSource
+        ?.secretKeyRef,
+    "runtime environment",
+  );
+}
+function appTemplate(r) {
+  const {
+    scaling,
+    vpcAccess,
+    timeout,
+    serviceAccount,
+    maxInstanceRequestConcurrency,
+    containers,
+  } = r;
+  return structuredClone({
+    revision: candidate,
+    scaling,
+    vpcAccess,
+    timeout,
+    serviceAccount,
+    maxInstanceRequestConcurrency,
+    containers: [{ ...containers[0], image }],
+  });
+}
+function inventory({ service, job, revisions, executions }) {
+  settled(service, serviceName);
+  settled(job, jobName);
+  assert(
+    service.scaling?.maxInstanceCount === 1 &&
+      service.template.scaling?.maxInstanceCount === 1,
+    "service scale",
+  );
+  assert(
+    Array.isArray(executions) &&
+      executions.every((e) => e.completionTime) &&
+      (!job.latestCreatedExecution ||
+        job.latestCreatedExecution.completionTime),
+    "unfinished execution",
+  );
+  const targets = service.trafficStatuses;
+  assert(
+    targets.length &&
+      targets.reduce((sum, t) => sum + (t.percent ?? 0), 0) === 100 &&
+      targets.every(
+        (t) => t.revision && (t.percent === 100 || (t.tag && !t.percent)),
+      ),
+    "unresolved traffic",
+  );
+  const live = new Map(),
+    all = new Map();
+  for (const r of revisions) {
+    assert(
+      r.name.startsWith(revisionPath) && !r.deleteTime,
+      "unknown revision",
+    );
+    const id = r.name.slice(revisionPath.length);
+    assert(!all.has(id), "duplicate revision");
+    all.set(id, r);
+    const active = r.conditions.find((c) => c.type === "Active");
+    const retired =
+      active?.state === "CONDITION_FAILED" &&
+      active.revisionReason === "RETIRED";
+    if (!targets.some((t) => t.revision === id) && retired) continue;
+    assert(
+      [hold, candidate, old].includes(id) &&
+        active?.state === ready &&
+        r.serviceAccount === account("runtime") &&
+        r.scaling?.maxInstanceCount === 1 &&
+        r.containers.length === 1 &&
+        r.conditions.some((c) => c.type === "Ready" && c.state === ready),
+      "unexpected callable revision",
+    );
+    if (id === hold) checkHold(r);
+    else checkApp(r, id === old ? activeImage : image);
+    live.set(id, r);
+  }
+  assert(
+    targets.every((t) => live.has(t.revision)) && all.has(old),
+    "incomplete inventory",
+  );
+  assert(!(live.has(old) && live.has(candidate)), "overlapping pools");
+  const serving = targets.find((t) => t.percent === 100)?.revision;
+  const single = (id) =>
+    serving === id &&
+    targets.length === 1 &&
+    !targets[0].tag &&
+    live.size === 1;
+  const paired = (one, two, label) =>
+    serving === one &&
+    targets.length === 2 &&
+    targets.some((t) => t.revision === two && t.tag === label && !t.percent) &&
+    targets.some((t) => t.revision === one && !t.tag) &&
+    live.size === 2;
+  return { single, paired, all, live, serving };
+}
+
+// GET-only transport. Read every page, then recheck resource versions before planning.
+export async function readInventory(get) {
+  const service = await get(serviceName),
+    job = await get(jobName);
+  async function collect(resource, kind) {
+    const rows = [];
+    let token;
+    do {
+      const page = await get(
+        resource +
+          "/" +
+          kind +
+          "?pageSize=100" +
+          (token ? "&pageToken=" + encodeURIComponent(token) : ""),
+      );
+      assert(!page.unreachable?.length, "incomplete page");
+      rows.push(...(page[kind] ?? []));
+      token = page.nextPageToken;
+    } while (token);
+    return rows;
+  }
+  const revisions = await collect(serviceName, "revisions");
+  const executions = await collect(jobName, "executions");
+  assert(
+    (await get(serviceName)).etag === service.etag &&
+      (await get(jobName)).etag === job.etag,
+    "readback drift",
+  );
+  return { service, job, revisions, executions };
+}
+
+function checkJob(job, legacy = false) {
+  const t = job.template.template,
+    c = t.containers[0];
+  assert(
+    job.template.taskCount === 1 &&
+      job.template.parallelism === 1 &&
+      t.maxRetries === 0 &&
+      t.serviceAccount === account("migrator") &&
+      t.vpcAccess &&
+      t.containers.length === 1 &&
+      !c.command?.length &&
+      isDeepStrictEqual(c.env, [
+        { name: "GREASE_TRAP_ENVIRONMENT", value: "prod" },
+      ]),
+    "job scope",
+  );
+  assert(
+    c.image === (legacy ? legacyJob : image) &&
+      (legacy || c.name === "migrator") &&
+      isDeepStrictEqual(c.args, [legacy ? "migrate" : "inspect"]),
+    "job binding",
+  );
+}
+function checkExecution(snapshot, action) {
+  const { job, executions } = snapshot;
+  const latest = job.latestCreatedExecution;
+  const run = executions.find(
+    (e) => e.name === jobName + "/executions/" + latest?.name,
+  );
+  assert(
+    run &&
+      Date.parse(run.createTime) >= Date.parse(job.updateTime) &&
+      Date.parse(run.createTime) >=
+        Date.parse(
+          snapshot.revisions.find((r) => r.name === revisionPath + hold)
+            ?.createTime,
+        ) &&
+      latest.completionStatus === "EXECUTION_SUCCEEDED" &&
+      run.succeededCount === 1 &&
+      run.taskCount === 1 &&
+      run.parallelism === 1 &&
+      run.template.maxRetries === 0 &&
+      run.template.serviceAccount === account("migrator") &&
+      run.conditions.some((c) => c.type === "Completed" && c.state === ready),
+    "job result",
+  );
+  const c = run.template.containers[0];
+  assert(
+    run.template.containers.length === 1 &&
+      c.name === "migrator" &&
+      c.image === image &&
+      !c.command?.length &&
+      isDeepStrictEqual(c.args, [action]) &&
+      isDeepStrictEqual(c.env, job.template.template.containers[0].env),
+    "execution override",
+  );
+  return latest.name;
+}
+async function requireInspect(snapshot, logs, applied) {
+  const execution = checkExecution(snapshot, "inspect");
+  const matching = logs.filter(
+    (l) =>
+      l.resource?.type === "cloud_run_job" &&
+      l.resource.labels.job_name === site + "-migrate" &&
+      l.resource.labels.project_id === project &&
+      l.resource.labels.location === "asia-east1" &&
+      l.labels?.["run.googleapis.com/execution_name"] === execution &&
+      l.logName ===
+        "projects/" + project + "/logs/run.googleapis.com%2Fstdout" &&
+      l.jsonPayload?.schemaVersion === "grease-trap.release-inspect.v1",
+  );
+  assert(matching.length === 1, "inspect evidence");
+  const v = matching[0].jsonPayload;
+  assert(
+    v.status === "PASS" &&
+      v.readOnly === true &&
+      v.releaseAuthority === false &&
+      v.target?.database === "jenfu_prod" &&
+      v.target.login === "grease-trap-prod-migrator@jenfu-platform-prod.iam" &&
+      v.target.role === "jenfu_grease_trap_migrator" &&
+      v.target.read_only === "on" &&
+      Math.floor(Number(v.target.server_version) / 10000) === 17,
+    "inspect target",
+  );
+  const plan = await migrationPlan([]);
+  const expect = plan.map(({ name, expectedSha256 }, i) => ({
+    name,
+    expectedSha256,
+    disposition: i < applied ? "APPLIED_MATCH" : "PENDING",
+  }));
+  assert(
+    plan.length === 4 &&
+      isDeepStrictEqual(v.migrations, expect) &&
+      isDeepStrictEqual(
+        v.pendingMigrations,
+        plan.slice(applied).map((x) => x.name),
+      ),
+    "inspect migration drift",
+  );
+  const complete = applied === 4;
+  assert(
+    isDeepStrictEqual(v.schema, {
+      column_count: complete ? 5 : 0,
+      audit_table: complete,
+      audit_trigger_count: complete ? 1 : 0,
+      audit_insert: complete,
+    }),
+    "schema drift",
+  );
+  const acl = (schema, name, args) =>
+    v.contracts.find(
+      (c) =>
+        c.schema === schema &&
+        c.name === name &&
+        c.arguments === args &&
+        c.public_execute === false,
+    );
+  const grant = acl(
+    "orgmaster_contract",
+    "read_grease_trap_grant_v1",
+    "text, text",
+  );
+  const state = acl(
+    "platform_contract",
+    "read_grease_trap_principal_auth_state_v1",
+    "text",
+  );
+  const revoke = acl(
+    "grease_trap_contract",
+    "invalidate_principal_sessions_v1",
+    "text",
+  );
+  assert(
+    v.contracts.length === 3 &&
+      grant?.runtime_execute &&
+      grant.runtime_usage &&
+      state?.runtime_execute &&
+      state.runtime_usage &&
+      revoke?.platform_execute &&
+      revoke.platform_usage &&
+      revoke.orgmaster_execute &&
+      revoke.orgmaster_usage,
+    "contract ACL",
+  );
+}
+
+// Returns one request, never sends it. The controller owns shared admission and the
+// change window. The operator must not persist returned templates (environment).
+export async function planStep(step, snapshot, logs = []) {
+  const { service, job } = snapshot;
+  const { single, paired, all, live, serving } = inventory(snapshot);
+  const patch = (traffic, template) => ({
+    method: "PATCH",
+    resource:
+      serviceName +
+      "?updateMask=" +
+      (template ? "template,traffic" : "traffic"),
+    body: {
+      name: serviceName,
+      etag: service.etag,
+      traffic,
+      ...(template ? { template } : {}),
+    },
+  });
+  const original = all.get(old);
+  checkApp(original, activeImage);
+  assert(
+    original.scaling.maxInstanceCount === 1 &&
+      original.containers.length === 1 &&
+      original.serviceAccount === account("runtime"),
+    "rollback unavailable",
+  );
+  if (live.has(candidate))
+    assert(
+      isDeepStrictEqual(appTemplate(all.get(candidate)), appTemplate(original)),
+      "runtime drift",
+    );
+  if (step === "prepare-hold") {
+    assert(
+      single(old) && !all.has(hold) && !all.has(candidate),
+      "not original",
+    );
+    checkJob(job, true);
+    return patch(tag(old, "maintenance"), holdingTemplate());
+  }
+  if (step === "drain") {
+    assert(
+      paired(old, hold, "maintenance") ||
+        paired(hold, candidate, "candidate") ||
+        single(candidate),
+      "cannot drain",
+    );
+    const h = all.get(hold);
+    assert(
+      h &&
+        h.serviceAccount === account("runtime") &&
+        h.scaling.maxInstanceCount === 1 &&
+        h.containers.length === 1,
+      "holding unavailable",
+    );
+    checkHold(h);
+    return patch(traffic(hold));
+  }
+  if (step === "promote" || step === "verify") {
+    assert(
+      step === "verify"
+        ? single(candidate)
+        : paired(hold, candidate, "candidate"),
+      "candidate traffic",
+    );
+    checkJob(job);
+    await requireInspect(snapshot, logs, 4);
+    return step === "verify"
+      ? { serving, poolMax: 2, image }
+      : patch(traffic(candidate));
+  }
+  if (step === "cancel-hold") {
+    assert(paired(old, hold, "maintenance"), "original not serving");
+    return patch(traffic(old));
+  }
+  if (step === "verify-original") {
+    assert(single(old), "not restored");
+    return { serving, poolMax: 2, image: activeImage };
+  }
+  assert(single(hold), "drain incomplete");
+  if (step === "restore") return patch(traffic(old));
+  if (step === "bind") {
+    checkJob(job, true);
+    const template = structuredClone(job.template);
+    Object.assign(template.template.containers[0], {
+      name: "migrator",
+      image,
+      args: ["inspect"],
+    });
+    const {
+      name,
+      etag,
+      labels,
+      annotations,
+      description,
+      launchStage,
+      binaryAuthorization,
+    } = job;
+    return {
+      method: "PATCH",
+      resource: jobName,
+      body: {
+        name,
+        etag,
+        labels,
+        annotations,
+        description,
+        launchStage,
+        binaryAuthorization,
+        template,
+      },
+    };
+  }
+  checkJob(job);
+  if (step === "stage") {
+    assert(!all.has(candidate), "candidate exists");
+    await requireInspect(snapshot, logs, 4);
+    return patch(tag(hold, "candidate"), appTemplate(original));
+  }
+  if (step === "post-inspect") {
+    checkExecution(snapshot, "migrate");
+    step = "inspect";
+  }
+  assert(step === "inspect" || step === "migrate", "unknown action");
+  if (step === "migrate") await requireInspect(snapshot, logs, 2);
+  return {
+    method: "POST",
+    resource: jobName + ":run",
+    body: {
+      etag: job.etag,
+      overrides: { containerOverrides: [{ name: "migrator", args: [step] }] },
+    },
+  };
+}

@@ -1,0 +1,368 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import {
+  planStep,
+  readInventory,
+  serviceName,
+  jobName,
+} from "./dev038-release.mjs";
+import { migrationPlan } from "../server/migration-plan.ts";
+const original = "grease-trap-prod-logout-1d33d08";
+const prefix = serviceName + "/revisions/";
+const repo =
+  "asia-east1-docker.pkg.dev/jenfu-platform-prod/grease-trap-release/app@sha256:";
+const success = "CONDITION_SUCCEEDED";
+const retired = {
+  type: "Active",
+  state: "CONDITION_FAILED",
+  revisionReason: "RETIRED",
+};
+const active = { type: "Active", state: success };
+const ready = { type: "Ready", state: success };
+const state = {
+  etag: "test",
+  updateTime: "2026-12-14T04:55:00Z",
+  generation: "4",
+  observedGeneration: "4",
+  terminalCondition: ready,
+};
+const account = (p) =>
+  "grease-trap-prod-" + p + "@jenfu-platform-prod.iam.gserviceaccount.com";
+const runtime = {
+  scaling: { maxInstanceCount: 1 },
+  vpcAccess: {},
+  serviceAccount: account("runtime"),
+  containers: [
+    {
+      name: "app-1",
+      env: [
+        { name: "GREASE_TRAP_ENVIRONMENT", value: "prod" },
+        { name: "APP_ORIGIN" },
+        { name: "PLATFORM_ORIGIN" },
+        { name: "IDENTITY_ISSUER" },
+        {
+          name: "GREASE_TRAP_COOKIE_KEY",
+          valueSource: { secretKeyRef: { secret: "fixture" } },
+        },
+      ],
+      image:
+        repo +
+        "d78f32db0722801199fc0d465d39538cd526255893bef0d2fa9a824e42e3e7e4",
+    },
+  ],
+};
+const init = () =>
+  structuredClone({
+    service: {
+      ...state,
+      name: serviceName,
+      scaling: { maxInstanceCount: 1 },
+      template: runtime,
+      trafficStatuses: [{ revision: original, percent: 100 }],
+    },
+    job: {
+      ...state,
+      name: jobName,
+      template: {
+        taskCount: 1,
+        parallelism: 1,
+        template: {
+          serviceAccount: account("migrator"),
+          maxRetries: 0,
+          vpcAccess: {},
+          containers: [
+            {
+              image:
+                repo +
+                "076dbbd9c247ff5e9d0ed2147e82f9a42c1f461b17e9440895aebf6323c13ca7",
+              env: [{ name: "GREASE_TRAP_ENVIRONMENT", value: "prod" }],
+              args: ["migrate"],
+            },
+          ],
+        },
+      },
+    },
+    revisions: [
+      { ...runtime, name: prefix + original, conditions: [ready, active] },
+    ],
+    executions: [],
+  });
+function apply(s, { body }) {
+  if (body.template) {
+    const { revision, ...r } = body.template;
+    s.revisions.push({
+      ...r,
+      name: prefix + revision,
+      createTime: "2026-12-14T04:54:00Z",
+      conditions: [ready, active],
+    });
+    s.service.template = body.template;
+  }
+  s.service.trafficStatuses = body.traffic.map((t) => ({
+    ...t,
+    revision: t.revision ?? body.template.revision,
+  }));
+  for (const r of s.revisions)
+    r.conditions = [
+      ready,
+      s.service.trafficStatuses.some((t) => prefix + t.revision === r.name)
+        ? active
+        : retired,
+    ];
+}
+async function maintenance() {
+  const s = init();
+  apply(s, await planStep("prepare-hold", s));
+  apply(s, await planStep("drain", s));
+  return s;
+}
+async function inspect(s, n) {
+  const step = await planStep("inspect", s);
+  assert.deepEqual(step.body.overrides.containerOverrides, [
+    { name: "migrator", args: ["inspect"] },
+  ]);
+  const name = "grease-trap-prod-migrate-test" + n;
+  const result = {
+    ...structuredClone(s.job.template),
+    name: jobName + "/executions/" + name,
+    createTime: "2026-12-14T04:59:00Z",
+    completionTime: "2026-12-14T05:00:00Z",
+    conditions: [{ type: "Completed", state: success }],
+    succeededCount: 1,
+  };
+  s.executions.unshift(result);
+  s.job.latestCreatedExecution = {
+    name,
+    completionTime: result.completionTime,
+    completionStatus: "EXECUTION_SUCCEEDED",
+  };
+  const plan = await migrationPlan([]);
+  const contracts = [
+    ["orgmaster_contract", "read_grease_trap_grant_v1", "text, text"],
+    ["platform_contract", "read_grease_trap_principal_auth_state_v1", "text"],
+    ["grease_trap_contract", "invalidate_principal_sessions_v1", "text"],
+  ].map(([schema, fn, args]) => ({
+    schema,
+    name: fn,
+    arguments: args,
+    public_execute: false,
+    runtime_execute: true,
+    runtime_usage: true,
+    platform_execute: true,
+    platform_usage: true,
+    orgmaster_execute: true,
+    orgmaster_usage: true,
+  }));
+  return [
+    {
+      resource: {
+        type: "cloud_run_job",
+        labels: {
+          project_id: "jenfu-platform-prod",
+          location: "asia-east1",
+          job_name: "grease-trap-prod-migrate",
+        },
+      },
+      labels: { "run.googleapis.com/execution_name": name },
+      logName: "projects/jenfu-platform-prod/logs/run.googleapis.com%2Fstdout",
+      jsonPayload: {
+        schemaVersion: "grease-trap.release-inspect.v1",
+        status: "PASS",
+        readOnly: true,
+        releaseAuthority: false,
+        target: {
+          database: "jenfu_prod",
+          login: "grease-trap-prod-migrator@jenfu-platform-prod.iam",
+          role: "jenfu_grease_trap_migrator",
+          read_only: "on",
+          server_version: "170012",
+        },
+        migrations: plan.map(({ name, expectedSha256 }, i) => ({
+          name,
+          expectedSha256,
+          disposition: i < n ? "APPLIED_MATCH" : "PENDING",
+        })),
+        pendingMigrations: plan.slice(n).map((x) => x.name),
+        schema: {
+          column_count: n === 4 ? 5 : 0,
+          audit_table: n === 4,
+          audit_trigger_count: n === 4 ? 1 : 0,
+          audit_insert: n === 4,
+        },
+        contracts,
+      },
+    },
+  ];
+}
+async function bound() {
+  const s = await maintenance();
+  Object.assign(s.job, (await planStep("bind", s)).body);
+  return s;
+}
+test("Holding command needs only node:http and never serves business data", async () => {
+  const { body } = await planStep("prepare-hold", init());
+  assert.equal(body.traffic[0].revision, original);
+  assert.equal(body.traffic[0].percent, 100);
+  const c = body.template.containers[0];
+  assert.equal(c.env, undefined);
+  assert.equal(body.template.vpcAccess, undefined);
+  let server;
+  runInNewContext(c.args.at(-1), {
+    process: { env: { PORT: "0" } },
+    require(name) {
+      assert.equal(name, "node:http");
+      return {
+        createServer(handler) {
+          server = createServer(handler);
+          return {
+            listen(port) {
+              server.listen(port, "127.0.0.1");
+            },
+          };
+        },
+      };
+    },
+  });
+  await once(server, "listening");
+  try {
+    const origin = "http://127.0.0.1:" + server.address().port;
+    assert.equal((await fetch(origin + "/healthz")).status, 200);
+    for (const path of [
+      "/api/auth/session",
+      "/api/cases",
+      "/cases",
+      "/api/auth/jenfu-sso/callback",
+    ]) {
+      const r = await fetch(origin + path);
+      assert.equal(r.status, 503);
+      assert.equal(r.headers.get("cache-control"), "no-store");
+      assert.equal(r.headers.has("set-cookie"), false);
+    }
+  } finally {
+    await new Promise((ok) => server.close(ok));
+  }
+});
+test("Traffic remains on the original until drain, final switch and rollback never overlap", async () => {
+  const s = init();
+  apply(s, await planStep("prepare-hold", s));
+  await assert.rejects(planStep("bind", s), /drain/);
+  const cancel = structuredClone(s);
+  apply(cancel, await planStep("cancel-hold", cancel));
+  assert.equal((await planStep("verify-original", cancel)).poolMax, 2);
+  apply(s, await planStep("drain", s));
+  await assert.rejects(planStep("migrate", s, []), /job binding/);
+  Object.assign(s.job, (await planStep("bind", s)).body);
+  assert.deepEqual(s.job.template.template.containers[0].args, ["inspect"]);
+  const before = await inspect(s, 2);
+  const run = await planStep("migrate", s, before);
+  assert.deepEqual(run.body.overrides.containerOverrides, [
+    { name: "migrator", args: ["migrate"] },
+  ]);
+  await assert.rejects(planStep("stage", s, before));
+  await assert.rejects(planStep("post-inspect", s));
+  s.executions[0].template.containers[0].args = ["migrate"];
+  const post = await planStep("post-inspect", s);
+  assert.deepEqual(post.body.overrides.containerOverrides[0].args, ["inspect"]);
+  await assert.rejects(planStep("migrate", s, before));
+  const after = await inspect(s, 4);
+  await assert.rejects(planStep("migrate", s, after));
+  apply(s, await planStep("stage", s, after));
+  assert.equal(s.service.trafficStatuses[0].percent, 100);
+  await assert.rejects(planStep("restore", s));
+  apply(s, await planStep("promote", s, after));
+  assert.equal((await planStep("verify", s, after)).poolMax, 2);
+  await assert.rejects(planStep("restore", s));
+  apply(s, await planStep("drain", s));
+  apply(s, await planStep("restore", s));
+  assert.equal((await planStep("verify-original", s)).serving, original);
+});
+
+test("No empty drain, stale tags, hidden revision, additional instance or job", async () => {
+  for (const mutate of [
+    (s) => (s.revisions[0].conditions = [ready, active]),
+    (s) =>
+      (s.revisions[0].conditions = [
+        ready,
+        { ...retired, revisionReason: "UNKNOWN" },
+      ]),
+    (s) => s.service.trafficStatuses.push({ revision: original, tag: "stale" }),
+    (s) =>
+      s.revisions.push({
+        ...s.revisions[0],
+        name: prefix + "hidden",
+        conditions: [ready, active],
+      }),
+    (s) => (s.service.scaling.maxInstanceCount = 2),
+    (s) => s.executions.push({}),
+    (s) => (s.job.template.parallelism = 2),
+    (s) => (s.job.template.template.maxRetries = 1),
+    (s) => (s.revisions[1].containers[0].command = ["npm"]),
+    (s) => (s.revisions[1].containers[0].env = [{ name: "NODE_OPTIONS" }]),
+    (s) => (s.revisions[1].vpcAccess = {}),
+    (s) => s.revisions[1].containers.push({}),
+    (s) => (s.service.reconciling = true),
+  ]) {
+    const s = await maintenance();
+    mutate(s);
+    await assert.rejects(planStep("bind", s));
+  }
+});
+test("Wrong inspect output or job cannot authorize mutation", async () => {
+  const s = await bound(),
+    logs = await inspect(s, 2);
+  for (const mutate of [
+    (l) => (l.jsonPayload.migrations[0].expectedSha256 = "0".repeat(64)),
+    (l) => l.jsonPayload.pendingMigrations.shift(),
+    (l) => (l.jsonPayload.readOnly = false),
+    (l) => (l.jsonPayload.target.server_version = "180000"),
+    (l) => (l.jsonPayload.contracts[0].public_execute = true),
+    (l) => (l.jsonPayload.schema.audit_table = true),
+    (l) => (l.labels["run.googleapis.com/execution_name"] = "earlier"),
+  ]) {
+    const altered = structuredClone(logs);
+    mutate(altered[0]);
+    await assert.rejects(planStep("migrate", s, altered));
+  }
+  await assert.rejects(planStep("migrate", s, [...logs, ...logs]));
+  const stale = structuredClone(s);
+  stale.executions[0].createTime = "2026-12-01T00:00:00Z";
+  await assert.rejects(planStep("migrate", stale, logs));
+  s.executions[0].template.containers[0].args = ["migrate"];
+  await assert.rejects(planStep("migrate", s, logs));
+});
+test("Reappearing serving revision and runtime drift block promotion", async () => {
+  const s = await bound(),
+    logs = await inspect(s, 4);
+  apply(s, await planStep("stage", s, logs));
+  s.revisions[0].conditions = [ready, active];
+  await assert.rejects(planStep("promote", s, logs), /overlapping/);
+  s.revisions[0].conditions = [ready, retired];
+  s.revisions[2].timeout = "900s";
+  await assert.rejects(planStep("promote", s, logs), /runtime drift/);
+});
+test("A later inventory page and a changed etag are checked", async () => {
+  const s = init();
+  const get = async (path) => {
+    if (path === serviceName) return s.service;
+    if (path === jobName) return s.job;
+    if (path.startsWith(serviceName + "/revisions"))
+      return { revisions: s.revisions };
+    return path.includes("pageToken=")
+      ? { executions: [{}] }
+      : { nextPageToken: "next" };
+  };
+  await assert.rejects(
+    planStep("prepare-hold", await readInventory(get)),
+    /unfinished/,
+  );
+  let count = 0;
+  await assert.rejects(
+    readInventory(async (path) =>
+      path === serviceName ? { ...s.service, etag: ++count } : get(path),
+    ),
+    /drift/,
+  );
+});
