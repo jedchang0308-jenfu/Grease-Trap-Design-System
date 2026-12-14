@@ -1,5 +1,20 @@
 # DEV-038 共用 SSO 消費端驗收
 
+<a id="release-guard"></a>
+
+## 2026-12-14 本站維護與回復工具
+
+[產品 #14](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/14) 合併版 `65433a78` 與已驗候選同樹。本站 Artifact Registry 的 OCI 索引 `00296c38…` 已讀回，Linux AMD64 子映像 `9ddc4b2e…` 同時供應用與 Job 使用。下列工具及測試在 Docker 建置範圍外。上輪「未建立正式候選映像」描述當時狀態。
+
+[本站規劃器](../../scripts/dev038-release.mjs) 不持有憑證、不送出雲端變更。主控負責當次共同容量准入、入口維護、發布時窗及逐站授權。原生 Cloud Run v2 操作者每一步使用 `readInventory(get)` 取得完整分頁，再用 `planStep(step, snapshot, logs)` 規劃一個請求。get 只讀 v2 路徑，logs 是指定執行的原始 Cloud Logging entries。請求限原專案及本站，僅在記憶體使用，禁止記錄環境內容。每次等 operation 完成再重讀即時狀態，結果不明先讀回，不重送。不得以本工具取代全站准入。
+
+1. `verify-original` 核對舊版。輪到本站才做 `prepare-hold`，舊版固定 100%，維護標籤 0%。維護修訂無 VPC、環境或掛載，只以 node:http 回覆健康檢查 200、其他 503。驗證標籤與實際回應後才 `drain`。若取消，`cancel-hold` 移除標籤。切至維護後須確認舊版無流量、無標籤，原生 Active 為 CONDITION_FAILED 且 revisionReason 為 RETIRED，其餘可連線修訂為零。
+2. `bind` 將原 Job 改用同一子映像，預設參數改為 inspect，保留原身分與連線設定。每次執行都顯式覆寫。先 `inspect`，僅遇 001、002 已匹配且待套清單為 003、004 才 `migrate`。確認成功後 `post-inspect` 再查。若上次結果不明，先核對執行與紀錄，完成後可查 inspect，禁止直接重送 migrate。若四筆已符合，略過 migrate。
+3. `stage` 必須有同一 Job 最新成功 inspect 的唯一 PASS、正確目標、ACL、結構、四筆雜湊相符及零待辦。沿舊修訂設定建立 0% 標籤版，維護仍為 100%。再查容量、核對標籤與本站功能後才 `promote`。以 `verify` 讀回唯一版本、無標籤與維護退役，另驗登入、拒絕與效能。
+4. 回復前先確認資料相容及舊版稽核限制。候選已存在時先 `drain` 回維護，待候選退役再 `restore` 指回原修訂，以 `verify-original` 核對。維持 003、004。若需逐筆記名且不能停寫，保持維護，勿恢復舊版寫入。
+
+[隔離專測](../../scripts/dev038-release.test.mjs) 六項通過。HTTP 首次遭沙箱拒絕 loopback，單項補驗通過。其餘使用合成原生回應。唯讀現場規劃確認三個修訂、原版 100%、未結束工作 0，未送出維護。原始摘要在 f772 的 `output/local-data/dev038-release-65433a78/`，含 registry.json 及 prepare-read-2.json。尚未執行正式 Job、排空或切流。
+
 <a id="upgrade-rollback-1214"></a>
 
 ## 2026-12-14 既存案件升級與舊版回復
