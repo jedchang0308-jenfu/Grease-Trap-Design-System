@@ -4,6 +4,12 @@
 
 ## 2026-12-14 本站維護與回復工具
 
+**第 5 代現況與修復。** 20:31（台北）已建立初版無 DB 維護標籤，原版 `logout-1d33d08` 仍為 100%。20:32 兩個公開維護網址的 `/healthz` 回 404，排空前停止。Cloud Run 12:31:40–12:34:00 UTC 該修訂日誌有原生 HTTP 啟動成功及四筆案件／Session 503，沒有外部健康請求。符合 [Google 對保留路徑的說明](https://issuetracker.google.com/issues/554732235)。只驗 503 的替代方案遭自動審查拒絕，未執行。下方六項專測與「未送出維護」為初版歷史。
+
+本次從 `replace-hold` 銜接，勿重新執行 `prepare-hold`。20:37 唯讀試算確認第 5 代、etag 與原模板符合，未送出變更。待主控安排後依[雙路徑准入](../specs/SPEC-004-jenfu-platform-onboarding.md#seven-site-capacity)替換 0% 標籤，確認初版 RETIRED。操作端須改用 `planStep(step, snapshot, logs, publicGet)`，第四參數為不加權杖或 Cookie 的原生 fetch 或保留其參數的計時包裝。由規劃器在原版排空、候選提升、正式驗證時直接核對 HTTP。不得沿用初版外部探測器或以原生探針取代公開 200。新標籤驗證失敗時保持舊版 100%，讀回並依下述取消流程處理。
+
+新專測共八項。首輪六項通過，loopback 遭沙箱拒絕，合成 SSO URL 另因測試替身將查詢字串誤判為頁面而失敗。按 pathname 修正替身及開放本機回環後兩項補驗通過。相同產品映像於無網路唯讀容器驗得兩個 200 與四個 503，確認應用 HTML 標記，已清理。證據在 f772 的 `output/local-data/dev038-release-65433a78/holding-r2-isolation.json`，首敗保留於 `window.jsonl`。新標籤公開回應、排空、Job、遷移、正式切流與真人驗收均待執行。
+
 [產品 #14](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/14) 合併版 `65433a78` 與已驗候選同樹。本站 Artifact Registry 的 OCI 索引 `00296c38…` 已讀回，Linux AMD64 子映像 `9ddc4b2e…` 同時供應用與 Job 使用。下列工具及測試在 Docker 建置範圍外。上輪「未建立正式候選映像」描述當時狀態。
 
 [本站規劃器](../../scripts/dev038-release.mjs) 不持有憑證、不送出雲端變更。主控負責當次共同容量准入、入口維護、發布時窗及逐站授權。原生 Cloud Run v2 操作者每一步使用 `readInventory(get)` 取得完整分頁，再用 `planStep(step, snapshot, logs)` 規劃一個請求。get 只讀 v2 路徑，logs 是指定執行的原始 Cloud Logging entries。請求限原專案及本站，僅在記憶體使用，禁止記錄環境內容。每次等 operation 完成再重讀即時狀態，結果不明先讀回，不重送。不得以本工具取代全站准入。

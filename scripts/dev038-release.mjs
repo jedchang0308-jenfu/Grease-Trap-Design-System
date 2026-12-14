@@ -19,7 +19,8 @@ const legacyJob =
 // Registry-verified Linux AMD64 manifest, not the multi-platform index.
 const image =
   repo + "9ddc4b2ebae8c414e55131d57f5f0f6d51ec0a680faec441a40ca8499b4ec339";
-const hold = site + "-hold-65433a78";
+const failedHold = site + "-hold-65433a78";
+const hold = site + "-hold-65433a78-r2";
 const candidate = site + "-app-65433a78";
 const account = (purpose) =>
   site + "-" + purpose + "@" + project + ".iam.gserviceaccount.com";
@@ -32,14 +33,18 @@ const tag = (revision, label) => [
   ...traffic(revision),
   { type: latestType, tag: label, percent: 0 },
 ];
-const noDbCode = `require("node:http").createServer((req,res)=>{
+const legacyCode = `require("node:http").createServer((req,res)=>{
  if(req.url==="/healthz"){res.writeHead(200);return res.end("holding")}
  res.writeHead(503,{"Cache-Control":"no-store","Retry-After":"60","Content-Type":"text/plain; charset=utf-8"});
  res.end("系統維護中，請稍後再試。")
 }).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
-function holdingTemplate() {
+const noDbCode = legacyCode.replace(
+  'req.url==="/healthz"',
+  '(req.url==="/healthz"||req.url==="/maintenance-ready")&&req.method==="GET"',
+);
+function holdingTemplate(revision = hold) {
   return {
-    revision: hold,
+    revision,
     serviceAccount: account("runtime"),
     scaling: { maxInstanceCount: 1 },
     timeout: "10s",
@@ -49,10 +54,19 @@ function holdingTemplate() {
         name: "holding",
         image,
         command: ["node"],
-        args: ["--input-type=commonjs", "-e", noDbCode],
+        args: [
+          "--input-type=commonjs",
+          "-e",
+          revision === failedHold ? legacyCode : noDbCode,
+        ],
         ports: [{ name: "http1", containerPort: 8080 }],
         resources: { limits: { cpu: "1", memory: "256Mi" }, cpuIdle: true },
-        startupProbe: { httpGet: { path: "/healthz", port: 8080 } },
+        startupProbe: {
+          timeoutSeconds: 1,
+          periodSeconds: 10,
+          failureThreshold: 3,
+          httpGet: { path: "/healthz", port: 8080 },
+        },
       },
     ],
   };
@@ -70,27 +84,109 @@ function settled(obj, name) {
   );
 }
 function checkHold(r) {
-  const c = r.containers[0],
-    expected = holdingTemplate().containers[0];
+  const revision = r.name.slice(revisionPath.length);
+  const template = { ...r };
+  for (const key of [
+    "name",
+    "uid",
+    "generation",
+    "createTime",
+    "updateTime",
+    "launchStage",
+    "service",
+    "conditions",
+    "observedGeneration",
+    "logUri",
+    "containerStatuses",
+    "creator",
+    "etag",
+  ])
+    delete template[key];
   assert(
-    !r.vpcAccess &&
-      !r.volumes?.length &&
-      !c.env?.length &&
-      !c.volumeMounts?.length &&
-      !c.workingDir &&
-      !c.dependsOn?.length &&
-      !r.scaling.minInstanceCount,
-    "holding isolation",
+    isDeepStrictEqual({ ...template, revision }, holdingTemplate(revision)),
+    "holding template",
   );
   assert(
-    c.name === expected.name &&
-      c.image === image &&
-      isDeepStrictEqual(c.command, expected.command) &&
-      isDeepStrictEqual(c.args, expected.args) &&
-      c.startupProbe?.httpGet?.path === "/healthz" &&
-      isDeepStrictEqual(c.ports, expected.ports),
-    "holding command",
+    r.conditions.some(
+      (c) => c.type === "ContainerHealthy" && c.state === ready,
+    ),
+    "native startup probe",
   );
+}
+
+const origin = "https://grease-trap-prod-9536592944.asia-east1.run.app";
+const tagged = (label) =>
+  "https://" + label + "---grease-trap-prod-56gnizku7q-de.a.run.app";
+const start = "/api/auth/jenfu-sso/start?returnTo=/cases";
+const denied = ["/api/auth/session", "/api/cases?view=summary-v1"];
+async function publicChecks(get, base, maintenance) {
+  assert(typeof get === "function", "public GET required");
+  const checks = maintenance
+    ? [
+        ["/maintenance-ready", 200],
+        ...[
+          "/",
+          "/cases",
+          "/login",
+          "/api/cases",
+          ...denied,
+          start,
+          "/api/auth/jenfu-sso/callback",
+        ].map((p) => [p, 503]),
+      ]
+    : [["/cases", 200], ...denied.map((p) => [p, 401]), [start, 303]];
+  for (const [path, status] of checks) {
+    const response = await get(base + path, {
+      method: "GET",
+      redirect: "manual",
+      credentials: "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = await response.text(),
+      headers = response.headers;
+    assert(
+      !response.redirected && response.status === status,
+      "public status " + path,
+    );
+    if (maintenance) {
+      assert(
+        !headers.has("set-cookie") && !headers.has("location"),
+        "holding headers",
+      );
+      if (status === 200) assert(body === "holding", "holding body");
+      else
+        assert(
+          headers.get("retry-after") === "60" &&
+            headers.get("cache-control") === "no-store" &&
+            body === "系統維護中，請稍後再試。",
+          "maintenance response",
+        );
+    } else {
+      assert(
+        headers.get("x-grease-login-mode") === "integrated",
+        "application mode",
+      );
+      if (status === 200)
+        assert(
+          headers.get("content-type")?.startsWith("text/html") &&
+            body.includes("<title>油脂截留器設計計算系統</title>") &&
+            body.includes('id="root"'),
+          "application shell",
+        );
+      if (status === 303) {
+        const url = new URL(headers.get("location"));
+        assert(
+          url.origin + url.pathname ===
+            "https://jenfu-platform-prod-9536592944.asia-east1.run.app/api/sso/authorize" &&
+            isDeepStrictEqual(url.searchParams.getAll("redirect_uri"), [
+              origin + "/api/auth/jenfu-sso/callback",
+            ]),
+          "SSO binding",
+        );
+      }
+    }
+  }
 }
 function checkApp(r, expected) {
   const c = r.containers[0];
@@ -177,7 +273,7 @@ function inventory({ service, job, revisions, executions }) {
       active.revisionReason === "RETIRED";
     if (!targets.some((t) => t.revision === id) && retired) continue;
     assert(
-      [hold, candidate, old].includes(id) &&
+      [failedHold, hold, candidate, old].includes(id) &&
         active?.state === ready &&
         r.serviceAccount === account("runtime") &&
         r.scaling?.maxInstanceCount === 1 &&
@@ -185,7 +281,7 @@ function inventory({ service, job, revisions, executions }) {
         r.conditions.some((c) => c.type === "Ready" && c.state === ready),
       "unexpected callable revision",
     );
-    if (id === hold) checkHold(r);
+    if (id === hold || id === failedHold) checkHold(r);
     else checkApp(r, id === old ? activeImage : image);
     live.set(id, r);
   }
@@ -203,7 +299,13 @@ function inventory({ service, job, revisions, executions }) {
   const paired = (one, two, label) =>
     serving === one &&
     targets.length === 2 &&
-    targets.some((t) => t.revision === two && t.tag === label && !t.percent) &&
+    targets.some(
+      (t) =>
+        t.revision === two &&
+        t.tag === label &&
+        !t.percent &&
+        t.uri === tagged(label),
+    ) &&
     targets.some((t) => t.revision === one && !t.tag) &&
     live.size === 2;
   return { single, paired, all, live, serving };
@@ -388,7 +490,7 @@ async function requireInspect(snapshot, logs, applied) {
 
 // Returns one request, never sends it. The controller owns shared admission and the
 // change window. The operator must not persist returned templates (environment).
-export async function planStep(step, snapshot, logs = []) {
+export async function planStep(step, snapshot, logs = [], publicGet) {
   const { service, job } = snapshot;
   const { single, paired, all, live, serving } = inventory(snapshot);
   const patch = (traffic, template) => ({
@@ -417,6 +519,23 @@ export async function planStep(step, snapshot, logs = []) {
       isDeepStrictEqual(appTemplate(all.get(candidate)), appTemplate(original)),
       "runtime drift",
     );
+  if (step === "replace-hold") {
+    assert(
+      service.generation === "5" &&
+        paired(old, failedHold, "maintenance") &&
+        !all.has(hold) &&
+        !all.has(candidate) &&
+        isDeepStrictEqual(service.template, holdingTemplate(failedHold)) &&
+        isDeepStrictEqual(service.traffic, [
+          ...traffic(old),
+          { type: latestType, tag: "maintenance" },
+        ]),
+      "unexpected failed hold baseline",
+    );
+    checkJob(job, true);
+    return patch(tag(old, "maintenance"), holdingTemplate());
+  }
+  assert(!live.has(failedHold), "failed maintenance still active");
   if (step === "prepare-hold") {
     assert(
       single(old) && !all.has(hold) && !all.has(candidate),
@@ -441,6 +560,14 @@ export async function planStep(step, snapshot, logs = []) {
       "holding unavailable",
     );
     checkHold(h);
+    if (serving === old) {
+      checkJob(job, true);
+      assert(
+        isDeepStrictEqual(service.template, holdingTemplate()),
+        "holding service template",
+      );
+      await publicChecks(publicGet, tagged("maintenance"), true);
+    }
     return patch(traffic(hold));
   }
   if (step === "promote" || step === "verify") {
@@ -452,6 +579,11 @@ export async function planStep(step, snapshot, logs = []) {
     );
     checkJob(job);
     await requireInspect(snapshot, logs, 4);
+    await publicChecks(
+      publicGet,
+      step === "verify" ? origin : tagged("candidate"),
+      false,
+    );
     return step === "verify"
       ? { serving, poolMax: 2, image }
       : patch(traffic(candidate));
