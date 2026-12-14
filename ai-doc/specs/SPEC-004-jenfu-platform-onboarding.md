@@ -2,6 +2,42 @@
 
 **DEV-038 · 獨立新版與舊版並行 · 2026-11-30**。使用者指定 Platform「其他」分類啟動獨立新版，使用 Platform 登入與新版後端。現行 Firebase Hosting、匿名登入、Firestore 和舊網址持續使用。兩端案件各自保存，切換日及既有案件移轉由使用者後續決定。
 
+<a id="cases-login-health"></a>
+
+## DEV-038 · 新版案件入口與登入後讀取（2026-12-13）
+
+**P1 · DEV-038**　來源 ID [`JENFU/DEV-015#six-app-health`](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
+
+**接手基線。** [DEV-038 交接紀錄](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/blob/codex/firebase-refactor/ai-doc/reports/DEV-038-shared-sso-20261211.md#production-logout-20261212)記載正式登出修正 [#12](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/12) 與已驗範圍。12/11 隔離 Portal 點入單筆 2,023 ms，發碼、換碼、全清單為 1／1／0。12/12 正式驗到登出、空清單及 `/cases/new` 書籤返回。該路徑是建立頁，已保存案件讀回僅有隔離證據。此次只處理新版。
+
+### 實作範圍
+
+1. 從 Platform「其他」選油脂截留器，依註冊的 `grease-trap` 和既有 v5 交接進入 [SSO](../../server/auth/sso.ts)，以[本站 Session](../../server/auth/session.ts)記錄必要資格與期限。有效本站登入重開直接讀資料，無登入保留合法目標並回到原案件。合併重複 Session 讀取，身分確認後載入有資格同仁共用的案件清單。案件詳情、歷史、報告與未開啟計算模組按需取得。
+2. [案件 API](../../server/app.ts)每次核對身分與有效資格，維持同仁共用，建立者僅供追溯，日常操作上游授權 SQL／HTTP 均為 0。逾時時提示重試，不清除有效登入、不把失敗當空清單。背景頁不輪詢完整清單，回前景依版本及有效性更新。切換使用者清除舊 Session 的顯示結果與未共用草稿，重新以當前資格讀取共用案件。
+3. 沿現有資料庫變更清單和啟動器核對必要差距。保留本機既存資料採納、歷史來源與摘要驗證。若已有等效機制只附證據，無須新增共用框架。僅在新版切換及相容回復均驗過後退役新版內部重複路徑。舊 Firebase 網址、匿名登入、Firestore、原案件、報表與計算公式維持原樣，本輪無移轉或下架。
+
+### 可重現驗收
+
+- 用 `tests/integration/platform-session.pg.test.ts`、`tests/integration/platform-cases.pg.test.ts` 及隔離 PostgreSQL 準備有資格的 A、B、無資格 C 及空庫。依使用者決策，A 建案後 B 從 Portal 進 `/cases`，`/api/auth/session` 200，`/api/cases` 顯示同一共用案件，原書籤、歷史與報告均可讀。C 無資格、B 撤權後，入口、舊書籤與 API 均不得洩漏案件資料。空清單、無權、來源中斷各自顯示。
+- 沿[單一目標驗收](#shared-target-sso)驗撤回、停用、到期、版本變更及無關 App 改動。另驗登出 303 後舊 Session 401、合法深連結能重新登入、暫時 503 可復原且無重導循環。取同一案件前後資料比對，驗登入優化未改動業務結果。
+- 已登入重開、跨站、切頁 p50／p95 分別 ≤1／2 秒、1.5／3 秒、300／800 ms。分報清單就緒與案件開啟。正式有權使用者尚無既存案件時保留缺樣，不為驗收建立正式案件或借他人資料。
+
+### 本輪耐久與共用案件核對
+
+依 2026-12-13 22:54 使用者決定，六站各測連續 **6 小時**。本站沿用已啟動的同一程序，自真正進入交替操作與閒置負載時計算，已跑時間計入。達 6 小時後取第一個完整輪次，記錄實際起訖、程序與原始退出狀態。舊啟動參數只供追溯。每輪有重開及書籤，每五輪加跨站，每十輪驗 503 復原。依原始時序核對閒置請求、失敗、CPU、RSS、連線池與等候。
+
+共用案件依有資格 A 建案、有資格 B 讀取、無資格 C、B 撤權後四種條件，對照清單、案件、歷史、報告及舊書籤。另分未建立應用 Session 的 401 與已登入但無資格的 403。
+
+**2026-12-14 [隔離驗收紀錄](../reports/DEV-038-shared-sso-20261211.md#cases-health-20261213)。** `c3eb466` 連續負載 6 小時 1.456 秒。滿時已完成 711 輪，含收尾共 712 輪，1,567 次操作無錯，資源已清理。依新時限中斷後，原 72 小時啟動器記失敗，未執行末次資料庫相等比對。同案權限另驗 35 次 API、25 次書籤，均符合預期。
+
+歷史量放大十倍，混合旅程書籤 p95 首批增幅 14.4%，超過 10% 門檻。同一登入單獨交替讀書籤的增幅為 1.1%。後續獲准的混合補驗增幅 −1.4%，十人併發 10/10。這批測具池上限為 5，本站兩條連線的證據見[七站容量](#seven-site-capacity)。
+
+### 候選與回復
+
+[本輪證據、成長測試與重跑入口](../reports/DEV-038-shared-sso-20261211.md#cases-health-20261213)。一般同仁與精確指派本 App 的管理員沿用同一資格。「共用」限已保存的案件及其歷史。分頁切換身分後，畫面與未送出的草稿須重新隔離。案件 API 的身分提示僅可用於拒絕不一致的請求，授權仍以本站 Session 與交易鎖為準。
+
+新版清單使用 `GET /api/cases?view=summary-v1`，僅回傳顯示與篩選欄位。有效身分再次回到前景時帶上該分頁的 ETag，權限核對後才可回 304。未指定 view 的原格式仍供舊客戶端與驗收工具使用，舊版後端忽略新參數時前端可沿用完整回應中的同名欄位。未修改 SQL，維持 001–004 與本機專用清單。退役完整清單前由本站核對消費端、整個背景週期及可回復映像。本輪不切流，不將 12/12 正式舊映像視為可讀新版 Session 結構的回復證據。
+
 <a id="shared-target-sso"></a>
 
 ## DEV-038 · Platform 單一目標 SSO 的油脂截留器驗收（2026-12-11）
@@ -84,7 +120,15 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 
 **回復與案件保全。** 首次啟用若遇到登入或資格故障，先由 Platform 停用入口，再限制新版服務的直接存取。有已驗證的前一版時，可回復該版流量。保留新版 schema、遷移紀錄與案件，修正後重開入口。使用者仍可從原 Firebase 網址處理舊案。還原演練在隔離資料庫核對案件主檔、歷史快照、遷移 checksum 與角色權限。
 
-### 正式發布的連線容量
+<a id="seven-site-capacity"></a>
+
+### 正式發布的連線容量（2026-12-14）
+
+依 Jenfu Platform [DEV-012](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a5faa93146859700c51a3db2a32470277ca9e3f1/ai-doc/specs/DEV-012-three-system-continuous-release-and-boundary-closure.md) 與 [#304 七站檢查程式](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a5faa93146859700c51a3db2a32470277ca9e3f1/scripts/lib/dev038-six-system-capacity-admission.mjs)，本站 `grease-trap-prod` 同時只允許一個可連線修訂、最多一個實例、一個 Node 程序共用 **2 條**。上限包含初始化與任何額外 Client，不跨站挪用。七站應用 35、維運 5、保留 30，合計上限 70，資料庫 `max_connections=100`。完整配額表與全站演練由 Platform 主控維護。
+
+切換或回復前，按流量、標籤及未退役修訂盤點，含零流量但可呼叫的版本。維護修訂須證實不連 DB。先讓被替換的可連線修訂退役，再啟用下一版，回復亦同。進入檢查時不得有尚未結束的作業。詳見[本站程式、正式讀回及兩條連線自查](../reports/DEV-038-shared-sso-20261211.md#seven-site-capacity)。六站收據不適用七站。
+
+#### 先前六站整合時的估算與選項（歷史）
 
 新版服務已限制為一個執行個體，每個執行個體最多兩條資料庫連線。整合時盤點的服務上限為 AI-PDM 8、FMS 8、OrgMaster 6、ProJED 5、Platform 4、新版 2，共 33 條。另計遷移 2、驗證 2、操作 1 與預留 30，常態合計 68。原有發布規則要求峰值小於 70。Platform 若與原版本重疊，上限為 72；OrgMaster 重疊時為 74。歷次四系統容量演練的證據只適用當時的組合。這些數字是發布前的連線上限估算，實際效能仍須驗證。
 

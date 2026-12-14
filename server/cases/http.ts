@@ -59,6 +59,18 @@ export async function routeCaseRequest(request: CaseRequest): Promise<unknown> {
     if (!match[1]) {
       if (method === "GET") {
         await requirePermission("read");
+        if (searchParams.get("view") === "summary-v1") {
+          // Shared App scope. Do not decode embedded calculation/report JSON.
+          return (
+            await request.client.query(`
+            SELECT case_group_id,case_no,revision_no,version,
+              document->>'customer' AS customer, document->>'location' AS location,
+              document->>'title' AS title, document->>'taskCode' AS task_code,
+              document->>'mode' AS mode, document->>'lifecycleStatus' AS lifecycle_status,
+              document->>'calculationStatus' AS calculation_status, document->>'updatedAt' AS updated_at
+            FROM grease_trap_core.cases c ORDER BY c.updated_at DESC, case_group_id`)
+          ).rows;
+        }
         return listCases(
           {
             search: searchParams.get("search") ?? "",

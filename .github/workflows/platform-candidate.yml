@@ -21,6 +21,7 @@ jobs:
       INSPECT_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/jenfu_prod
       LEGACY_IMPORT_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/jenfu_local_legacy_import_ci
       ADOPTION_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/grease_adoption_test
+      GREASE_CAPACITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/grease_capacity_test_ci
       PLATFORM_BROWSER_TEST: "true"
     steps:
       - uses: actions/checkout@v4
@@ -46,3 +47,5 @@ jobs:
           npx --no-install vitest run tests/integration/platform-cases.pg.test.ts tests/integration/platform-session.pg.test.ts tests/integration/platform-inspect.pg.test.ts
           npx --no-install vitest run tests/integration/platform-adoption.pg.test.ts
           npx --no-install vitest run tests/integration/platform-legacy-import.pg.test.ts
+          createdb grease_capacity_test_ci
+          npx --no-install vitest run tests/integration/platform-capacity.pg.test.ts --maxWorkers=1

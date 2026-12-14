@@ -1,12 +1,9 @@
 import { lazy, Suspense, type ReactNode } from "react";
+import { PlatformAuthProvider } from "./platform-auth-provider";
 
 const Provider =
   import.meta.env.VITE_APP_MODE === "platform"
-    ? lazy(() =>
-        import("./platform-auth-provider").then((module) => ({
-          default: module.PlatformAuthProvider,
-        })),
-      )
+    ? PlatformAuthProvider
     : lazy(() =>
         import("./firebase-auth-provider").then((module) => ({
           default: module.FirebaseAuthProvider,

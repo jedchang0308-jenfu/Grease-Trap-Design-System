@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { chromium } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../../server/app";
+import { migrations } from "../../server/migration-plan";
 import {
   beginLogin,
   cookie,
@@ -22,6 +23,81 @@ import {
 } from "../../server/auth/sso";
 import { sessionActor } from "../../server/auth/session";
 const url = process.env.SESSION_TEST_DATABASE_URL;
+
+it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
+  "distinguishes an empty shared list, loss of access and transient failures across tabs",
+  async () => {
+    const local: SsoConfig = { ...config, local: { mode: "standalone" } };
+    let ready = true;
+    const service = createApp(
+      pool,
+      local,
+      "dist-platform",
+      undefined,
+      () => ready,
+    );
+    await new Promise<void>((ok) => service.listen(0, "127.0.0.1", ok));
+    local.appOrigin =
+      "http://127.0.0.1:" + (service.address() as AddressInfo).port;
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const context = await browser.newContext();
+      const p = await context.newPage();
+      const calls: string[] = [];
+      p.on("request", (r) => calls.push(new URL(r.url()).pathname));
+      await p.goto(local.appOrigin + "/login?returnTo=/cases");
+      await p.getByRole("button", { name: "測試工程師", exact: true }).click();
+      await p.getByText("目前還沒有案件。").waitFor();
+      expect(calls.filter((x) => x === "/api/auth/session")).toHaveLength(1);
+      expect(
+        calls.some((x) =>
+          /case-workbench-|report-preview-|case-history-/.test(x),
+        ),
+      ).toBe(false);
+      await p.locator("#case-search").fill("本機");
+      const foreground = () =>
+        p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      const same = p.waitForResponse((r) => r.status() === 304);
+      await foreground();
+      await same;
+      expect(calls.filter((x) => x === "/api/cases")).toHaveLength(2);
+      ready = false;
+      await foreground();
+      const retry = p.getByRole("button", { name: "連線未完成，重新連線" });
+      await retry.waitFor();
+      expect(await p.locator(".empty-state").isVisible()).toBe(false);
+      ready = true;
+      await retry.click();
+      await p.getByText("目前還沒有案件。").waitFor();
+      expect(await p.locator("#case-search").inputValue()).toBe("本機");
+      await p.route(
+        "**/api/cases?*",
+        (r) =>
+          r.fulfill({ status: 503, json: { userMessage: "暫時無法讀取案件" } }),
+        { times: 1 },
+      );
+      await foreground();
+      await p.getByRole("alert").waitFor();
+      expect(await p.locator(".empty-state").isVisible()).toBe(false);
+      await p.getByRole("button", { name: "重試", exact: true }).click();
+      await p.getByText("目前還沒有案件。").waitFor();
+      const second = await p.context().newPage();
+      await second.goto(local.appOrigin + "/login?returnTo=/cases");
+      await second
+        .getByRole("button", { name: "其他系統管理員", exact: true })
+        .click();
+      await second.getByText("需要油脂截留器應用資格才能處理案件。").waitFor();
+      await p.bringToFront();
+      await p.getByText("需要油脂截留器應用資格才能處理案件。").waitFor();
+      expect(await p.locator("#case-search").count()).toBe(0);
+      expect(calls.filter((x) => x.includes("jenfu-sso"))).toHaveLength(0);
+    } finally {
+      await browser.close();
+      await new Promise<void>((ok) => service.close(() => ok()));
+    }
+  },
+  60000,
+);
 
 it.skipIf(!url)(
   "enforces full exact-App administrator access for every case command in both modes",
@@ -155,6 +231,7 @@ it.skipIf(!url)(
         ).toBe(200);
         expect((await call("GET", base + "/reports/preview")).status).toBe(200);
         const operations: [string, string, unknown?][] = [
+          ["GET", "/api/cases?view=summary-v1"],
           ...reads.map((path) => ["GET", path] as [string, string]),
           ["GET", base + "/reports/preview"],
           ["POST", "/api/cases", createInput],
@@ -163,6 +240,26 @@ it.skipIf(!url)(
           ["POST", base + "/reports/export", { expectedVersion: 1 }],
           ["DELETE", base, { expectedVersion: 1 }],
         ];
+        if (mode === "standalone") {
+          const shared = await localPerson("grease-local:engineer");
+          for (const path of reads)
+            expect((await call("GET", path, undefined, shared)).status).toBe(
+              200,
+            );
+          await pool.query(
+            "UPDATE grease_trap_core.local_people SET case_access=false WHERE id='grease-local:engineer'",
+          );
+          try {
+            for (const path of reads)
+              expect((await call("GET", path, undefined, shared)).status).toBe(
+                401,
+              );
+          } finally {
+            await pool.query(
+              "UPDATE grease_trap_core.local_people SET case_access=true WHERE id='grease-local:engineer'",
+            );
+          }
+        }
         const denied =
           mode === "standalone"
             ? [
@@ -423,8 +520,23 @@ const pool = new Pool({ connectionString: url, max: 5 });
 const grantVersion = 4;
 const sourceExpiry = new Date(Date.now() + 900000).toISOString();
 const exchanged = new Set<string>();
+const healthCodes = new Map<string, { principal: string; challenge: string }>();
 const broker = createServer((req, res) => {
   const target = new URL(req.url!, platform);
+  if (
+    process.env.GREASE_HEALTH_FILE &&
+    /^\/portal\/p[0-9]+$/.test(target.pathname)
+  ) {
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "Set-Cookie":
+        "fixture=" + target.pathname.slice(8) + "; Path=/; HttpOnly",
+    });
+    res.end(
+      `<h1>其他</h1><a href="${config.appOrigin}/api/auth/jenfu-sso/start?returnTo=/cases">油脂截留器計算系統</a>`,
+    );
+    return;
+  }
   if (target.pathname === "/foreign-logout") {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(
@@ -442,55 +554,79 @@ const broker = createServer((req, res) => {
     return;
   }
   const callback = new URL(config.appOrigin + "/api/auth/jenfu-sso/callback");
+  const code = "B" + crypto.randomUUID().replaceAll("-", "").padEnd(42, "x");
+  const principal = req.headers.cookie?.match(/fixture=(p\d+)/)?.[1];
+  if (principal && process.env.GREASE_HEALTH_FILE) {
+    healthCodes.set(code, {
+      principal,
+      challenge: target.searchParams.get("code_challenge")!,
+    });
+  }
   callback.search = new URLSearchParams({
-    code: "B" + crypto.randomUUID().replaceAll("-", "").padEnd(42, "x"),
+    code,
     state: target.searchParams.get("state")!,
     iss: platform + "/api/sso",
   }).toString();
   res.writeHead(303, { Location: callback.href });
   res.end();
 });
-const app = createApp(pool, config, "dist-platform", async (_, code) => {
-  if (exchanged.has(code)) throw new Error("Consumed test code");
-  exchanged.add(code);
-  const principalId =
-    (
-      {
-        A: "alice",
-        M: "app-admin",
-        N: "ordinary",
-        O: "other-admin",
-        S: "platform-admin",
-      } as Record<string, string>
-    )[code[0]] ?? "bob";
-  return validateHandoff(config, {
-    contractVersion: "jenfu.sso-handoff.v5",
-    issuer: platform + "/api/sso",
-    audience: "grease-trap",
-    identity: {
-      identityIssuer: config.identityIssuer,
-      identitySubject: principalId,
-      principalId,
-      employeeId: principalId,
-    },
-    authentication: {
-      authenticatedAt: new Date().toISOString(),
-      emailVerified: true,
-      email: "test@example.org",
-      signInProvider: "google.com",
-      secondFactor: null,
-      assuranceLevel: "aal1",
-    },
-    authState: { authEpoch: 1, revokedBefore: null },
-    authorization: {
-      applicationId: "grease-trap",
-      assignmentVersion: grantVersion,
-    },
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 55000).toISOString(),
-    sourceSessionExpiresAt: sourceExpiry,
-  });
-});
+const app = createApp(
+  pool,
+  config,
+  "dist-platform",
+  async (_, code, verifier) => {
+    const health = healthCodes.get(code);
+    healthCodes.delete(code);
+    if (
+      process.env.GREASE_HEALTH_FILE &&
+      (!health || health.challenge !== digest(verifier))
+    )
+      throw new Error("Bad challenge");
+    if (exchanged.has(code)) throw new Error("Consumed test code");
+    if (!health) exchanged.add(code);
+    const principalId =
+      health?.principal ??
+      (
+        {
+          A: "alice",
+          M: "app-admin",
+          N: "ordinary",
+          O: "other-admin",
+          S: "platform-admin",
+        } as Record<string, string>
+      )[code[0]] ??
+      "bob";
+    return validateHandoff(config, {
+      contractVersion: "jenfu.sso-handoff.v5",
+      issuer: platform + "/api/sso",
+      audience: "grease-trap",
+      identity: {
+        identityIssuer: config.identityIssuer,
+        identitySubject: principalId,
+        principalId,
+        employeeId: principalId,
+      },
+      authentication: {
+        authenticatedAt: new Date().toISOString(),
+        emailVerified: true,
+        email: "test@example.org",
+        signInProvider: "google.com",
+        secondFactor: null,
+        assuranceLevel: "aal1",
+      },
+      authState: { authEpoch: 1, revokedBefore: null },
+      authorization: {
+        applicationId: "grease-trap",
+        assignmentVersion: grantVersion,
+      },
+      issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 55000).toISOString(),
+      sourceSessionExpiresAt: health
+        ? new Date(Date.now() + 900000).toISOString()
+        : sourceExpiry,
+    });
+  },
+);
 const fetchApp = (path: string, init: RequestInit = {}) =>
   fetch(config.appOrigin + path, { ...init, redirect: "manual" });
 async function login(code: string) {
@@ -519,6 +655,10 @@ beforeAll(async () => {
   const target = new URL(url);
   if (
     target.hostname !== "127.0.0.1" ||
+    target.search ||
+    target.hash ||
+    (process.env.GREASE_HEALTH_FILE &&
+      !target.pathname.startsWith("/grease_session_test_health_")) ||
     !/^\/grease_session_test_[a-z0-9_]+$/.test(target.pathname)
   )
     throw new Error("Requires a fresh loopback test database");
@@ -537,12 +677,7 @@ beforeAll(async () => {
     INSERT INTO orgmaster_contract.fixture_grants VALUES ('app-admin','app-admin',4,null,'grease-trap','application_system_admin'),('other-admin','other-admin',4,null,'orgmaster','application_system_admin'),('platform-admin','platform-admin',4,null,'platform','platform_super_admin');
     CREATE FUNCTION orgmaster_contract.read_grease_trap_grant_v1(p text,e text) RETURNS TABLE(principal_id text,employee_id text,assignment_version bigint,valid_until timestamptz) LANGUAGE SQL AS $$SELECT principal_id,employee_id,assignment_version,valid_until FROM orgmaster_contract.fixture_grants WHERE principal_id=p AND employee_id=e AND application_id='grease-trap' AND assignment_role IN('user','application_system_admin')$$;
   `);
-  for (const f of [
-    "001_cases.sql",
-    "002_platform_sessions.sql",
-    "003_session_scope_audit.sql",
-    "004_local_persistent_sessions.sql",
-  ])
+  for (const f of migrations)
     await pool.query(await readFile("db/migrations/" + f, "utf8"));
   await pool.query(await readFile("db/local/standalone.sql", "utf8"));
   await pool.query(
@@ -554,6 +689,17 @@ beforeAll(async () => {
   platform = config.platformOrigin =
     "http://localhost:" + (broker.address() as AddressInfo).port;
 });
+if (process.env.GREASE_HEALTH_FILE)
+  it(
+    "DEV038 load",
+    async () => {
+      if (!url) throw Error("Dedicated SESSION_TEST_DATABASE_URL required");
+      const { runHealth } = await import("./grease-health");
+      await runHealth(pool, config, process.env.GREASE_HEALTH_FILE!);
+    },
+    (Number(process.env.GREASE_SOAK_SECONDS ?? 0) + 1800) * 1000,
+  );
+
 afterAll(async () => {
   if (broker.listening)
     await new Promise<void>((ok, fail) =>
@@ -565,6 +711,54 @@ afterAll(async () => {
     );
   await pool.end();
 });
+
+it.skipIf(!url)(
+  "rejects old grant versions, expiration and code replay without ending unrelated sessions",
+  async () => {
+    const code = "B" + opaque().slice(1);
+    const b = await login(code);
+    expect(b.to).toBe("/cases");
+    expect((await login(code)).cookie).toBeUndefined();
+    const cancel = beginLogin(config, "/cases");
+    const cancelled = await fetchApp(
+      callbackPath +
+        "?" +
+        new URLSearchParams({
+          state: new URL(cancel.target).searchParams.get("state")!,
+          iss: platform + "/api/sso",
+          error: "access_denied",
+        }),
+      { headers: { cookie: cancel.cookie.split(";", 1)[0] } },
+    );
+    expect(cancelled.headers.get("location")).toBe("/login");
+    expect((await fetchApp("/login")).status).toBe(200);
+    const headers = { cookie: b.cookie! };
+    const another = () => login("B" + opaque().slice(1));
+    try {
+      await pool.query(
+        "UPDATE orgmaster_contract.fixture_grants SET assignment_version=5 WHERE principal_id='other-admin'",
+      );
+      expect((await fetchApp("/api/cases", { headers })).status).toBe(200);
+      await pool.query(
+        "SELECT grease_trap_contract.invalidate_principal_sessions_v1('bob')",
+      );
+      await pool.query(
+        "UPDATE orgmaster_contract.fixture_grants SET assignment_version=5 WHERE principal_id='bob'",
+      );
+      expect((await fetchApp("/api/cases", { headers })).status).toBe(401);
+      expect((await another()).cookie).toBeUndefined();
+      await pool.query(
+        "UPDATE orgmaster_contract.fixture_grants SET assignment_version=4,valid_until=now()-interval '1 second' WHERE principal_id='bob'",
+      );
+      expect((await another()).cookie).toBeUndefined();
+    } finally {
+      await pool.query(
+        "UPDATE orgmaster_contract.fixture_grants SET assignment_version=4,valid_until=null WHERE principal_id IN ('bob','other-admin')",
+      );
+    }
+    expect((await another()).to).toBe("/cases");
+  },
+);
 
 it.skipIf(!url)(
   "keeps local sessions without a time expiry while preserving assignment deadlines and revocation",
@@ -841,6 +1035,16 @@ it.skipIf(!url)(
           policyVersion: "jenfu.local-session-policy.v1",
         },
       });
+
+      // Both apps use the same fixture database. A local lifetime must not
+      // become valid in the deployed app even under its own cookie name.
+      for (const path of ["/api/auth/session", "/api/cases?view=summary-v1"]) {
+        const response = await fetchApp(path, {
+          headers: { cookie: sessionCookie + "=" + jointToken },
+        });
+        expect.soft(response.status, path).toBe(401);
+        expect.soft(response.headers.has("set-cookie"), path).toBe(false);
+      }
 
       const googleStart = beginLogin(integratedConfig, "/cases");
       const googleState = new URL(googleStart.target).searchParams.get(
@@ -1131,6 +1335,36 @@ it.skipIf(!url)(
     });
     expect(created.status).toBe(200);
     const record = await created.json();
+    const summary = "/api/cases?view=summary-v1";
+    const bHeaders = { cookie: bob.cookie! };
+    const shared = await fetchApp(summary, { headers: bHeaders });
+    expect(shared.status).toBe(200);
+    const rows = await shared.json();
+    const row = rows.find(
+      (r: { case_group_id: string }) =>
+        r.case_group_id === record.case_group_id,
+    );
+    expect(row.title).toBe(input.title);
+    expect(row).not.toHaveProperty("calculations");
+    expect(row).not.toHaveProperty("report_draft");
+    expect(row).not.toHaveProperty("input_payload");
+    const tag = shared.headers.get("etag")!;
+    expect(
+      (
+        await fetchApp(summary, {
+          headers: { ...bHeaders, "If-None-Match": tag },
+        })
+      ).status,
+    ).toBe(304);
+    expect(
+      (
+        await fetchApp("/api/cases", {
+          method: "POST",
+          headers: { ...headers, "X-Grease-Actor": "bob" },
+          body: JSON.stringify(input),
+        })
+      ).status,
+    ).toBe(401);
     expect(
       (
         await (
@@ -1184,6 +1418,25 @@ it.skipIf(!url)(
       ).status,
     ).toBe(401);
     expect((await login("A".repeat(42) + "Z")).cookie).toBeUndefined();
+    for (const path of [
+      summary,
+      "/api/cases/" + record.case_group_id,
+      "/api/cases/" + record.case_group_id + "/history",
+    ])
+      expect(
+        (
+          await fetchApp(path, {
+            headers: { ...headers, "If-None-Match": tag },
+          })
+        ).status,
+      ).toBe(401);
+    expect(
+      (
+        await fetchApp("/api/cases/" + record.case_group_id + "/history", {
+          headers: bHeaders,
+        })
+      ).status,
+    ).toBe(200);
     expect(
       (await fetchApp("/api/cases", { headers: { cookie: bob.cookie! } }))
         .status,
@@ -1357,6 +1610,20 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
         status: 200,
         sameCase: true,
       });
+      await pool.query(
+        "SELECT grease_trap_contract.invalidate_principal_sessions_v1('bob')",
+      );
+      await first.goto(bookmark);
+      await first
+        .getByRole("link", { name: "使用 Jenfu Platform 登入" })
+        .waitFor();
+      expect(await first.getByText("登出書籤回歸").count()).toBe(0);
+      expect(
+        await first.evaluate(
+          async (id) => (await fetch("/api/cases/" + id)).status,
+          created.record.case_group_id,
+        ),
+      ).toBe(401);
     } finally {
       if (process.env.NATIVE_LOGOUT_EVIDENCE_FILE) {
         const { writeFile } = await import("node:fs/promises");

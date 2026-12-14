@@ -1,44 +1,120 @@
 import { useEffect, useState, type ReactNode } from "react";
+import {
+  bindPlatformActor,
+  checkSessionEvent,
+  refreshListEvent,
+} from "@/infrastructure/data/platform-api";
+
+interface Actor {
+  id: string;
+  displayName: string;
+  caseAccess: boolean;
+  expiresAt: string | null;
+}
 
 export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<"loading" | "ready" | "login" | "error">(
     "loading",
   );
-  const [attempt, setAttempt] = useState(0);
   const [standalone, setStandalone] = useState(false);
-  const [caseAccess, setCaseAccess] = useState(true);
-  const [displayName, setDisplayName] = useState("");
+  const [actor, setActor] = useState<Actor | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
-    async function loadSession() {
-      const result = await fetch("/api/auth/session", {
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      setStandalone(result.headers.get("X-Grease-Login-Mode") === "standalone");
-      if (result.status === 401) {
-        setState("login");
-        return;
-      }
-      if (!result.ok) throw new Error();
-      const { actor } = (await result.json()) as {
-        actor: { id: string; displayName: string; caseAccess: boolean };
-      };
-      if (!actor?.id || !actor.displayName) throw new Error();
-      if (!controller.signal.aborted) {
-        setDisplayName(actor.displayName);
-        setCaseAccess(actor.caseAccess);
-        setState("ready");
+    let current: Actor | null | undefined;
+    let pending: AbortController | undefined;
+    let expiry: number | undefined;
+    const channel =
+      typeof BroadcastChannel === "function"
+        ? new BroadcastChannel("grease-session")
+        : null;
+    async function check(refresh = true) {
+      if (pending || document.hidden) return;
+      const request = new AbortController();
+      pending = request;
+      setState("loading");
+      try {
+        const result = await fetch("/api/auth/session", {
+          cache: "no-store",
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+        });
+        if (!result.ok && result.status !== 401) throw new Error();
+        const next: Actor | null =
+          result.status === 401 ? null : (await result.json()).actor;
+        if (
+          result.ok &&
+          (!next?.id ||
+            !next.displayName ||
+            typeof next.caseAccess !== "boolean")
+        )
+          throw new Error();
+        if (request.signal.aborted) return;
+        const same =
+          current &&
+          next &&
+          current.id === next.id &&
+          current.caseAccess === next.caseAccess;
+        if (current === undefined || current?.id !== next?.id)
+          channel?.postMessage(next?.id ?? null);
+        current = next;
+        bindPlatformActor(next?.id ?? "");
+        setActor(next);
+        setStandalone(
+          result.headers.get("X-Grease-Login-Mode") === "standalone",
+        );
+        setState(next ? "ready" : "login");
+        window.clearTimeout(expiry);
+        if (next?.expiresAt)
+          expiry = window.setTimeout(
+            recheck,
+            Math.max(1000, Date.parse(next.expiresAt) - Date.now()),
+          );
+        if (same && refresh) window.dispatchEvent(new Event(refreshListEvent));
+      } catch {
+        if (!request.signal.aborted) setState("error");
+      } finally {
+        if (pending === request) pending = undefined;
       }
     }
-    void loadSession().catch(() => {
-      if (!controller.signal.aborted) {
-        setState("error");
-      }
-    });
-    return () => controller.abort();
-  }, [attempt]);
-  if (state === "loading") return <div role="status">確認登入狀態中…</div>;
+    function hide() {
+      pending?.abort();
+      pending = undefined;
+      setState("loading");
+    }
+    function recheck() {
+      void check();
+    }
+    function visibility() {
+      if (document.hidden) hide();
+      else recheck();
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) recheck();
+    }
+    if (channel)
+      channel.onmessage = (event) => {
+        if (current !== undefined && event.data !== (current?.id ?? null)) {
+          hide();
+          recheck();
+        }
+      };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", restore);
+    const denied = () => void check(false);
+    window.addEventListener(checkSessionEvent, denied);
+    window.addEventListener("grease:retry", recheck);
+    const initial = window.setTimeout(recheck, 0);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearTimeout(expiry);
+      pending?.abort();
+      channel?.close();
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", restore);
+      window.removeEventListener(checkSessionEvent, denied);
+      window.removeEventListener("grease:retry", recheck);
+    };
+  }, []);
   if (state === "login") {
     const destination = encodeURIComponent(window.location.pathname);
     return (
@@ -50,41 +126,41 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       </a>
     );
   }
-  if (state === "error")
-    return (
-      <button
-        onClick={() => {
-          setState("loading");
-          setAttempt((n) => n + 1);
-        }}
-      >
-        連線未完成，重新連線
-      </button>
-    );
   return (
     <>
-      {caseAccess ? (
-        children
-      ) : (
-        <p role="status">需要油脂截留器應用資格才能處理案件。</p>
+      {state === "loading" && <div role="status">確認登入狀態中…</div>}
+      {state === "error" && (
+        <button onClick={() => window.dispatchEvent(new Event("grease:retry"))}>
+          連線未完成，重新連線
+        </button>
       )}
-      {standalone && (
-        <a
-          href={
-            "/login?returnTo=" + encodeURIComponent(window.location.pathname)
-          }
-        >
-          切換測試身分
-        </a>
+      {actor && (
+        <div key={actor.id} hidden={state !== "ready"}>
+          {actor.caseAccess ? (
+            children
+          ) : (
+            <p role="status">需要油脂截留器應用資格才能處理案件。</p>
+          )}
+          {standalone && (
+            <a
+              href={
+                "/login?returnTo=" +
+                encodeURIComponent(window.location.pathname)
+              }
+            >
+              切換測試身分
+            </a>
+          )}
+          <form
+            className="platform-session-controls"
+            method="post"
+            action="/api/auth/logout"
+          >
+            <span>{actor.displayName}</span>
+            <button type="submit">登出本系統</button>
+          </form>
+        </div>
       )}
-      <form
-        className="platform-session-controls"
-        method="post"
-        action="/api/auth/logout"
-      >
-        <span>{displayName}</span>
-        <button type="submit">登出本系統</button>
-      </form>
     </>
   );
 }

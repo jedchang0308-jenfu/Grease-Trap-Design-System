@@ -16,6 +16,7 @@ import {
   matchCallback,
   readCookie,
   cookieNames,
+  digest,
   safeReturn,
   type SsoConfig,
 } from "./auth/sso";
@@ -67,8 +68,12 @@ function redirect(res: ServerResponse, location: string) {
   res.end();
 }
 function json(res: ServerResponse, status: number, value: unknown) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify(value));
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
 }
 export function createApp(
   pool: Pool,
@@ -194,7 +199,7 @@ export function createApp(
       if (path === "/api/auth/session" && method === "GET") {
         res.setHeader("X-Grease-Login-Mode", mode);
         const actor = await transaction(pool, (db) =>
-          sessionActor(db, token, mode),
+          sessionActor(db, token, config.local?.mode),
         );
         if (actor.persistenceMode === "local-unbounded")
           res.setHeader(
@@ -215,7 +220,14 @@ export function createApp(
       if (/^\/api\/cases(?:\/|$)/.test(path)) {
         const body = method === "GET" ? undefined : await bodyOf(req);
         const value = await transaction(pool, async (client) => {
-          const actor = await sessionActor(client, token, mode);
+          const actor = await sessionActor(client, token, config.local?.mode);
+          // A tab can outlive the identity which rendered its draft.
+          const expected = req.headers["x-grease-actor"];
+          if (
+            expected !== undefined &&
+            expected !== encodeURIComponent(actor.id)
+          )
+            throw httpError(401, "登入身分已變更，請重新確認。");
           if (actor.persistenceMode === "local-unbounded")
             res.setHeader(
               "Set-Cookie",
@@ -239,6 +251,18 @@ export function createApp(
             },
           });
         });
+        if (
+          method === "GET" &&
+          path === "/api/cases" &&
+          url.searchParams.get("view") === "summary-v1"
+        ) {
+          const tag = '"' + digest(JSON.stringify(value)) + '"';
+          res.setHeader("ETag", tag);
+          if (req.headers["if-none-match"] === tag) {
+            res.writeHead(304);
+            return res.end();
+          }
+        }
         return json(res, 200, value);
       }
       if (!["GET", "HEAD"].includes(method) || path.startsWith("/api/"))
@@ -259,6 +283,8 @@ export function createApp(
       } catch {
         throw httpError(404, "找不到此檔案。");
       }
+      if (/^\/assets\/[\w.-]+-[\w-]{8,}\.(?:js|css)$/.test(path))
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       res.writeHead(200, {
         "Content-Type": mime[extname(filename)],
         "Content-Length": bytes.length,
