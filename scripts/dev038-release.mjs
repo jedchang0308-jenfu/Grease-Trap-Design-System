@@ -214,7 +214,7 @@ function checkApp(r, expected) {
     "runtime environment",
   );
 }
-function appTemplate(r) {
+function appTemplate(r, { candidate, image }) {
   const {
     scaling,
     vpcAccess,
@@ -233,7 +233,10 @@ function appTemplate(r) {
     containers: [{ ...containers[0], image }],
   });
 }
-function inventory({ service, job, revisions, executions }) {
+function inventory(
+  { service, job, revisions, executions },
+  { old, hold, candidate, activeImage, image },
+) {
   settled(service, serviceName);
   settled(job, jobName);
   assert(
@@ -365,7 +368,7 @@ function checkJob(job, legacy = false) {
     "job binding",
   );
 }
-function checkExecution(snapshot, action) {
+function checkExecution(snapshot, action, holdId = hold) {
   const { job, executions } = snapshot;
   const latest = job.latestCreatedExecution;
   const run = executions.find(
@@ -376,7 +379,7 @@ function checkExecution(snapshot, action) {
       Date.parse(run.createTime) >= Date.parse(job.updateTime) &&
       Date.parse(run.createTime) >=
         Date.parse(
-          snapshot.revisions.find((r) => r.name === revisionPath + hold)
+          snapshot.revisions.find((r) => r.name === revisionPath + holdId)
             ?.createTime,
         ) &&
       latest.completionStatus === "EXECUTION_SUCCEEDED" &&
@@ -400,8 +403,8 @@ function checkExecution(snapshot, action) {
   );
   return latest.name;
 }
-async function requireInspect(snapshot, logs, applied) {
-  const execution = checkExecution(snapshot, "inspect");
+async function requireInspect(snapshot, logs, applied, holdId = hold) {
+  const execution = checkExecution(snapshot, "inspect", holdId);
   const matching = logs.filter(
     (l) =>
       l.resource?.type === "cloud_run_job" &&
@@ -490,9 +493,40 @@ async function requireInspect(snapshot, logs, applied) {
 
 // Returns one request, never sends it. The controller owns shared admission and the
 // change window. The operator must not persist returned templates (environment).
+const initial = { old, hold, candidate, activeImage, image };
+const follow = {
+  old: candidate,
+  hold: site + "-hold-eeac6c07",
+  candidate: site + "-app-eeac6c07",
+  activeImage: image,
+  image:
+    repo + "e30a40d67e420040a54fa6eec9cf52cd27d8a5b83fc59013d3546302d81d2019",
+};
 export async function planStep(step, snapshot, logs = [], publicGet) {
+  return plan(initial, step, snapshot, logs, publicGet);
+}
+export async function planFollowStep(step, snapshot, logs = [], publicGet) {
+  assert(
+    [
+      "verify-original",
+      "prepare-hold",
+      "cancel-hold",
+      "drain",
+      "inspect",
+      "stage",
+      "promote",
+      "verify",
+      "restore",
+    ].includes(step),
+    "program only",
+  );
+  checkJob(snapshot.job);
+  return plan(follow, step, snapshot, logs, publicGet);
+}
+async function plan(profile, step, snapshot, logs, publicGet) {
+  const { old, hold, candidate, activeImage, image } = profile;
   const { service, job } = snapshot;
-  const { single, paired, all, live, serving } = inventory(snapshot);
+  const { single, paired, all, live, serving } = inventory(snapshot, profile);
   const patch = (traffic, template) => ({
     method: "PATCH",
     resource:
@@ -516,7 +550,10 @@ export async function planStep(step, snapshot, logs = [], publicGet) {
   );
   if (live.has(candidate))
     assert(
-      isDeepStrictEqual(appTemplate(all.get(candidate)), appTemplate(original)),
+      isDeepStrictEqual(
+        appTemplate(all.get(candidate), profile),
+        appTemplate(original, profile),
+      ),
       "runtime drift",
     );
   if (step === "replace-hold") {
@@ -532,8 +569,8 @@ export async function planStep(step, snapshot, logs = [], publicGet) {
         ]),
       "unexpected failed hold baseline",
     );
-    checkJob(job, true);
-    return patch(tag(old, "maintenance"), holdingTemplate());
+    checkJob(job, profile === initial);
+    return patch(tag(old, "maintenance"), holdingTemplate(hold));
   }
   assert(!live.has(failedHold), "failed maintenance still active");
   if (step === "prepare-hold") {
@@ -541,8 +578,8 @@ export async function planStep(step, snapshot, logs = [], publicGet) {
       single(old) && !all.has(hold) && !all.has(candidate),
       "not original",
     );
-    checkJob(job, true);
-    return patch(tag(old, "maintenance"), holdingTemplate());
+    checkJob(job, profile === initial);
+    return patch(tag(old, "maintenance"), holdingTemplate(hold));
   }
   if (step === "drain") {
     assert(
@@ -561,9 +598,9 @@ export async function planStep(step, snapshot, logs = [], publicGet) {
     );
     checkHold(h);
     if (serving === old) {
-      checkJob(job, true);
+      checkJob(job, profile === initial);
       assert(
-        isDeepStrictEqual(service.template, holdingTemplate()),
+        isDeepStrictEqual(service.template, holdingTemplate(hold)),
         "holding service template",
       );
       await publicChecks(publicGet, tagged("maintenance"), true);
@@ -578,7 +615,7 @@ export async function planStep(step, snapshot, logs = [], publicGet) {
       "candidate traffic",
     );
     checkJob(job);
-    await requireInspect(snapshot, logs, 4);
+    await requireInspect(snapshot, logs, 4, hold);
     await publicChecks(
       publicGet,
       step === "verify" ? origin : tagged("candidate"),
@@ -599,7 +636,7 @@ export async function planStep(step, snapshot, logs = [], publicGet) {
   assert(single(hold), "drain incomplete");
   if (step === "restore") return patch(traffic(old));
   if (step === "bind") {
-    checkJob(job, true);
+    checkJob(job, profile === initial);
     const template = structuredClone(job.template);
     Object.assign(template.template.containers[0], {
       name: "migrator",
@@ -633,8 +670,8 @@ export async function planStep(step, snapshot, logs = [], publicGet) {
   checkJob(job);
   if (step === "stage") {
     assert(!all.has(candidate), "candidate exists");
-    await requireInspect(snapshot, logs, 4);
-    return patch(tag(hold, "candidate"), appTemplate(original));
+    await requireInspect(snapshot, logs, 4, hold);
+    return patch(tag(hold, "candidate"), appTemplate(original, profile));
   }
   if (step === "post-inspect") {
     checkExecution(snapshot, "migrate");
