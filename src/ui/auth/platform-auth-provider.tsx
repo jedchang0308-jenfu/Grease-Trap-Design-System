@@ -1,3 +1,5 @@
+import { fromPlatformLaunch } from './platformLogout'
+import { requestPlatformLogout } from './platformLogout'
 import { useEffect, useState, type ReactNode } from "react";
 import {
   bindPlatformActor,
@@ -47,6 +49,10 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         )
           throw new Error();
         if (request.signal.aborted) return;
+        if (current === undefined && result.status === 401 && result.headers.get("X-Grease-Login-Mode") !== "standalone" && fromPlatformLaunch()) {
+          window.location.assign("/api/auth/jenfu-sso/start?returnTo=" + encodeURIComponent(window.location.pathname));
+          return;
+        }
         const same =
           current &&
           next &&
@@ -155,9 +161,10 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
             className="platform-session-controls"
             method="post"
             action="/api/auth/logout"
+            onSubmit={event => { if (!standalone && requestPlatformLogout()) event.preventDefault() }}
           >
             <span>{actor.displayName}</span>
-            <button type="submit">登出本系統</button>
+            <button type="submit">登出</button>
           </form>
         </div>
       )}
