@@ -1519,7 +1519,7 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
         await page
           .getByRole("link", { name: "使用 Jenfu Platform 登入" })
           .click();
-        await page.getByRole("button", { name: "登出本系統" }).waitFor();
+        await page.getByRole("button", { name: "登出" }).waitFor();
       };
       await enter(first);
       await enter(second);
@@ -1553,7 +1553,7 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       expect(evidence.foreignLogoutStatus).toBe(403);
       expect(evidence.sessionAfterForeign).toBe(200);
       await first.goto(bookmark);
-      await first.getByRole("button", { name: "登出本系統" }).waitFor();
+      await first.getByRole("button", { name: "登出" }).waitFor();
       const documentResponse = await first.reload();
       evidence.referrerPolicy =
         await documentResponse!.headerValue("referrer-policy");
@@ -1568,7 +1568,7 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       const replied = first.waitForResponse(
         (r) => new URL(r.url()).pathname === "/api/auth/logout",
       );
-      await first.getByRole("button", { name: "登出本系統" }).click();
+      await first.getByRole("button", { name: "登出" }).click();
       const request = await sent,
         response = await replied;
       evidence.nativeRequest = {
@@ -1595,7 +1595,7 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
         .getByRole("link", { name: "使用 Jenfu Platform 登入" })
         .click();
       await first.waitForURL(bookmark);
-      await first.getByRole("button", { name: "登出本系統" }).waitFor();
+      await first.getByRole("button", { name: "登出" }).waitFor();
       evidence.bookmark = await first.evaluate(async (id) => {
         const session = await fetch("/api/auth/session");
         const record = await fetch("/api/cases/" + id);
