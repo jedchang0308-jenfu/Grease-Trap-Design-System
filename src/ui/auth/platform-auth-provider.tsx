@@ -1,5 +1,5 @@
-import { fromPlatformLaunch } from './platformLogout'
-import { requestPlatformLogout } from './platformLogout'
+import { fromPlatformLaunch } from "./platformLogout";
+import { requestPlatformLogout } from "./platformLogout";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   bindPlatformActor,
@@ -28,11 +28,11 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("grease-session")
         : null;
-    async function check(refresh = true) {
+    async function check(refresh = true, silent = false) {
       if (pending || document.hidden) return;
       const request = new AbortController();
       pending = request;
-      setState("loading");
+      if (!silent) setState("loading");
       try {
         const result = await fetch("/api/auth/session", {
           cache: "no-store",
@@ -49,8 +49,16 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         )
           throw new Error();
         if (request.signal.aborted) return;
-        if (current === undefined && result.status === 401 && result.headers.get("X-Grease-Login-Mode") !== "standalone" && fromPlatformLaunch()) {
-          window.location.assign("/api/auth/jenfu-sso/start?returnTo=" + encodeURIComponent(window.location.pathname));
+        if (
+          current === undefined &&
+          result.status === 401 &&
+          result.headers.get("X-Grease-Login-Mode") !== "standalone" &&
+          fromPlatformLaunch()
+        ) {
+          window.location.assign(
+            "/api/auth/jenfu-sso/start?returnTo=" +
+              encodeURIComponent(window.location.pathname),
+          );
           return;
         }
         const same =
@@ -105,6 +113,14 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restore);
+    const followTimer =
+      window.location.origin ===
+      "https://grease-trap-prod-9536592944.asia-east1.run.app"
+        ? window.setInterval(() => {
+            if (current && !document.hidden && !pending)
+              void check(false, true);
+          }, 15000)
+        : undefined;
     const denied = () => void check(false);
     window.addEventListener(checkSessionEvent, denied);
     window.addEventListener("grease:retry", recheck);
@@ -115,6 +131,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       pending?.abort();
       channel?.close();
       document.removeEventListener("visibilitychange", visibility);
+      window.clearInterval(followTimer);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", restore);
       window.removeEventListener(checkSessionEvent, denied);
@@ -161,7 +178,10 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
             className="platform-session-controls"
             method="post"
             action="/api/auth/logout"
-            onSubmit={event => { if (!standalone && requestPlatformLogout()) event.preventDefault() }}
+            onSubmit={(event) => {
+              if (!standalone && requestPlatformLogout())
+                event.preventDefault();
+            }}
           >
             <span>{actor.displayName}</span>
             <button type="submit">登出</button>
