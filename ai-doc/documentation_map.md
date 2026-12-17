@@ -56,7 +56,7 @@ ADR-003、ADR-005、ADR-006、ADR-007 是歷史決策；ADR-008 的公開匿名�
 | HD-07 | 不使用 server runtime、App Hosting、Storage 或 Blaze。                                                                                               |
 | HD-08 | 報告改為草稿 snapshot 與瀏覽器列印，不提供正式核發。                                                                                                 |
 | HD-09 | 不搬移既有正式資料。                                                                                                                                 |
-| HD-10 | 部署不得使用既有 PDM 或 ProJED Firebase project。                                                                                                    |
+| HD-10 | 部署不得使用既有 PDM 或 ProJet Firebase project。                                                                                                    |
 | HD-11 | 目標 project 為 `jenfu-grease-trap-calculator`。                                                                                                     |
 | HD-12 | 所有人可直接產出正式報告，不建立核發機制。                                                                                                           |
 | HD-13 | 原定 `RDR-YYMMDD-00` 報告編號，已由 HD-14 取代。                                                                                                     |

@@ -98,5 +98,5 @@ production artifact 是 `dist/` 靜態檔。Hosting 對 `**` rewrite `/index.htm
 ## 9. Re-entry Trigger
 
 - 加入正式簽核、核發流程、PDF 雲端留存、公司帳號、角色或敏感資料時，重新引入可信任後端及新 ADR。
-- 部署只能使用本系統專用 Firebase project，不得沿用 PDM／ProJED。
+- 部署只能使用本系統專用 Firebase project，不得沿用 PDM／ProJet。
 - 法規來源更新時建立新規則版本與 regression evidence，不覆寫現有 catalog。
