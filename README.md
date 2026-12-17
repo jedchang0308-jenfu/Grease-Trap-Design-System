@@ -111,7 +111,7 @@ E2E 在專案 `tmp/` 為每次執行建立獨立目錄。啟動器在停止該�
 
 ## Firebase 部署
 
-只能建立本系統專用的新 Firebase project，不得使用既有 PDM 或 ProJED project。
+只能建立本系統專用的新 Firebase project，不得使用既有 PDM 或 ProJet project。
 
 正式環境：[https://jenfu-grease-trap-calculator.web.app](https://jenfu-grease-trap-calculator.web.app)
 
