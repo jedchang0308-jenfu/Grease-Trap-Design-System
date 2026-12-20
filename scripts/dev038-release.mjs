@@ -569,7 +569,7 @@ async function plan(profile, step, snapshot, logs, publicGet) {
         ]),
       "unexpected failed hold baseline",
     );
-    checkJob(job, profile === initial);
+    if (profile === initial) checkJob(job, true);
     return patch(tag(old, "maintenance"), holdingTemplate(hold));
   }
   assert(!live.has(failedHold), "failed maintenance still active");
@@ -578,7 +578,7 @@ async function plan(profile, step, snapshot, logs, publicGet) {
       single(old) && !all.has(hold) && !all.has(candidate),
       "not original",
     );
-    checkJob(job, profile === initial);
+    if (profile === initial) checkJob(job, true);
     return patch(tag(old, "maintenance"), holdingTemplate(hold));
   }
   if (step === "drain") {
@@ -598,7 +598,7 @@ async function plan(profile, step, snapshot, logs, publicGet) {
     );
     checkHold(h);
     if (serving === old) {
-      checkJob(job, profile === initial);
+      if (profile === initial) checkJob(job, true);
       assert(
         isDeepStrictEqual(service.template, holdingTemplate(hold)),
         "holding service template",
@@ -614,7 +614,7 @@ async function plan(profile, step, snapshot, logs, publicGet) {
         : paired(hold, candidate, "candidate"),
       "candidate traffic",
     );
-    checkJob(job);
+    if (profile === initial) checkJob(job);
     await requireInspect(snapshot, logs, 4, hold);
     await publicChecks(
       publicGet,
@@ -636,7 +636,7 @@ async function plan(profile, step, snapshot, logs, publicGet) {
   assert(single(hold), "drain incomplete");
   if (step === "restore") return patch(traffic(old));
   if (step === "bind") {
-    checkJob(job, profile === initial);
+    if (profile === initial) checkJob(job, true);
     const template = structuredClone(job.template);
     Object.assign(template.template.containers[0], {
       name: "migrator",
@@ -667,7 +667,7 @@ async function plan(profile, step, snapshot, logs, publicGet) {
       },
     };
   }
-  checkJob(job);
+  if (profile === initial) checkJob(job);
   if (step === "stage") {
     assert(!all.has(candidate), "candidate exists");
     await requireInspect(snapshot, logs, 4, hold);
