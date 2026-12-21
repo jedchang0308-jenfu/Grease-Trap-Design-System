@@ -82,6 +82,18 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       await foreground();
       await p.getByText(/系統更新中/).waitFor();
       expect(await p.locator("#case-search").isVisible()).toBe(false);
+      await p.route(
+        "**/api/service-status",
+        (route) => route.fulfill({ status: 404 }),
+        { times: 2 },
+      );
+      const stillValid = p.waitForResponse(
+        (r) => r.url().endsWith("/api/auth/session") && r.ok(),
+      );
+      await p.evaluate(() => window.dispatchEvent(new Event("online")));
+      await stillValid;
+      await p.getByText(/系統更新中/).waitFor();
+      expect(await p.locator("#case-search").isVisible()).toBe(false);
       await p.evaluate(() => window.dispatchEvent(new Event("online")));
       await p.locator("#case-search").waitFor();
       expect(await p.locator("#case-search").inputValue()).toBe("本機");

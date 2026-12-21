@@ -1,6 +1,36 @@
 import { AppProblem, type ProblemDetails } from "@/application/problem";
 
 let actorHeader = "";
+let holdGeneration = 0;
+let released = 0;
+export const pendingHold = () =>
+  holdGeneration === released ? 0 : holdGeneration;
+export function holdWrites() {
+  ++holdGeneration;
+}
+export function resumeWrites(generation: number) {
+  if (generation === holdGeneration) released = generation;
+}
+export function readyForWrites(
+  status: number,
+  data: unknown,
+  now = Date.now(),
+) {
+  if (!data || typeof data !== "object") return false;
+  const d = data as Record<string, unknown>;
+  return (
+    status === 200 &&
+    d.version === 1 &&
+    d.scope === "all" &&
+    d.state === "ready" &&
+    typeof d.eventId === "string" &&
+    !!d.eventId.trim() &&
+    typeof d.updatedAt === "string" &&
+    typeof d.expiresAt === "string" &&
+    Date.parse(d.updatedAt) <= now &&
+    Date.parse(d.expiresAt) > now
+  );
+}
 export function bindPlatformActor(id: string) {
   actorHeader = encodeURIComponent(id);
 }
@@ -46,6 +76,13 @@ export async function platformRequest<T>(
   if (actorHeader) headers.set("X-Grease-Actor", actorHeader);
   if (options.previous?.tag) headers.set("If-None-Match", options.previous.tag);
   const writing = !!options.method && options.method !== "GET";
+  if (writing && pendingHold())
+    throw new AppProblem({
+      code: "SERVICE_MAINTENANCE",
+      title: "系統更新中",
+      userMessage: "尚未送出，請等服務恢復後再操作。",
+      retryable: false,
+    });
   const tracked = writing && !path.startsWith("/api/cases/operations/");
   const storageKey = key(actorHeader);
   const id = tracked ? crypto.randomUUID() : null;
@@ -83,8 +120,15 @@ export async function platformRequest<T>(
     } catch {
       payload = undefined;
     }
-    if (response.status === 503)
+    if (response.status === 503) {
+      if (
+        raw.trim() === "系統維護中，請稍後再試。" ||
+        (payload as { code?: string } | undefined)?.code ===
+          "SERVICE_MAINTENANCE"
+      )
+        holdWrites();
       window.dispatchEvent(new Event(checkSessionEvent));
+    }
     if (!payload || typeof payload !== "object" || response.status >= 500) {
       const maintenance =
         response.status === 503 &&
