@@ -28,21 +28,6 @@ type SummaryRow = Pick<
 >;
 const platform = import.meta.env.VITE_APP_MODE === "platform";
 
-interface CaseSummary {
-  caseId: string;
-  caseNo: string;
-  revisionNo: number;
-  version: number;
-  customer: string;
-  location: string;
-  title: string;
-  taskCode: string;
-  mode: string;
-  lifecycleStatus: string;
-  calculationStatus: string | null;
-  updatedAt: string;
-}
-
 const taskLabels: Record<string, string> = {
   T01_DINERS_TO_FLOW: "人數換算流量",
   T02_DINERS_TO_DESIGN: "人數規劃設計需求",
@@ -59,7 +44,7 @@ const modeLabels: Record<string, string> = {
 };
 
 export function CasesList() {
-  const [items, setItems] = useState<CaseSummary[]>([]);
+  const [items, setItems] = useState<SummaryRow[]>([]);
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState("");
   const [status, setStatus] = useState("");
@@ -95,22 +80,7 @@ export function CasesList() {
       if (request !== generation.current || records === previous.current?.value)
         return;
       if (platform) previous.current = { tag, value: records };
-      setItems(
-        records.map((record) => ({
-          caseId: record.case_group_id,
-          caseNo: record.case_no,
-          revisionNo: record.revision_no,
-          version: record.version,
-          customer: record.customer,
-          location: record.location,
-          title: record.title,
-          taskCode: record.task_code,
-          mode: record.mode,
-          lifecycleStatus: record.lifecycle_status,
-          calculationStatus: record.calculation_status,
-          updatedAt: record.updated_at,
-        })),
-      );
+      setItems(records);
     } catch (error) {
       if (request === generation.current)
         setProblem(toProblem(error, "案件載入未完成，請重試。"));
@@ -120,11 +90,14 @@ export function CasesList() {
   }, [remoteMode, remoteSearch, remoteStatus]);
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => void load(), 0);
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void load();
+    });
     const refresh = () => void load();
     if (platform) window.addEventListener(refreshListEvent, refresh);
     return () => {
-      window.clearTimeout(timeout);
+      active = false;
       window.removeEventListener(refreshListEvent, refresh);
     };
   }, [load]);
@@ -134,31 +107,31 @@ export function CasesList() {
     ? items.filter(
         (item) =>
           (!term ||
-            [item.customer, item.caseNo, item.title].some((value) =>
+            [item.customer, item.case_no, item.title].some((value) =>
               value.toLocaleLowerCase("zh-Hant").includes(term),
             )) &&
           (!mode || item.mode === mode) &&
           (!status ||
-            item.lifecycleStatus === status ||
-            item.calculationStatus === status),
+            item.lifecycle_status === status ||
+            item.calculation_status === status),
       )
     : items;
 
-  async function deleteCase(item: CaseSummary) {
-    const displayTitle = item.title.trim() || item.caseNo;
+  async function deleteCase(item: SummaryRow) {
+    const displayTitle = item.title.trim() || item.case_no;
     if (
-      item.lifecycleStatus !== "DELETING" &&
+      item.lifecycle_status !== "DELETING" &&
       !window.confirm(
-        `確定刪除案件「${displayTitle}」（${item.caseNo}）？\n\n這會刪除案件的全部版本、計算結果與報告紀錄，且無法復原。`,
+        `確定刪除案件「${displayTitle}」（${item.case_no}）？\n\n這會刪除案件的全部版本、計算結果與報告紀錄，且無法復原。`,
       )
     ) {
       return;
     }
 
-    setDeletingCaseId(item.caseId);
+    setDeletingCaseId(item.case_group_id);
     setProblem(null);
     try {
-      await deleteCaseGroup(item.caseId, item.version);
+      await deleteCaseGroup(item.case_group_id, item.version);
       await load();
     } catch (error) {
       setProblem(toProblem(error, "案件刪除未完成，請重試。"));
@@ -257,17 +230,20 @@ export function CasesList() {
               </thead>
               <tbody>
                 {visible.map((item) => (
-                  <tr key={`${item.caseId}-${item.revisionNo}`}>
+                  <tr key={`${item.case_group_id}-${item.revision_no}`}>
                     <td data-label="案件">
-                      <Link className="case-title" to={`/cases/${item.caseId}`}>
-                        {item.title.trim() || item.caseNo}
+                      <Link
+                        className="case-title"
+                        to={`/cases/${item.case_group_id}`}
+                      >
+                        {item.title.trim() || item.case_no}
                       </Link>
                       <span className="case-meta">
-                        {item.caseNo}｜版本 {item.revisionNo}
+                        {item.case_no}｜版本 {item.revision_no}
                       </span>
                       <Link
                         className="case-meta"
-                        to={`/cases/${item.caseId}/history`}
+                        to={`/cases/${item.case_group_id}/history`}
                       >
                         查看歷史版本
                       </Link>
@@ -279,18 +255,20 @@ export function CasesList() {
                       </span>
                     </td>
                     <td data-label="計算任務／模式">
-                      {taskLabels[item.taskCode] ?? item.taskCode}
+                      {taskLabels[item.task_code] ?? item.task_code}
                       <span className="case-meta">
                         {modeLabels[item.mode] ?? item.mode}
                       </span>
                     </td>
                     <td data-label="狀態">
                       <StatusBadge
-                        status={item.calculationStatus ?? item.lifecycleStatus}
+                        status={
+                          item.calculation_status ?? item.lifecycle_status
+                        }
                       />
                     </td>
                     <td data-label="最後更新">
-                      {new Date(item.updatedAt).toLocaleString("zh-TW", {
+                      {new Date(item.updated_at).toLocaleString("zh-TW", {
                         timeZone: "Asia/Taipei",
                       })}
                     </td>
@@ -300,18 +278,18 @@ export function CasesList() {
                         "SUPERSEDED",
                         "IN_REVIEW",
                         "REVIEWED",
-                      ].includes(item.lifecycleStatus) ? (
+                      ].includes(item.lifecycle_status) ? (
                         <span className="muted">歷史資料唯讀</span>
                       ) : (
                         <button
                           className="button danger compact"
                           type="button"
-                          disabled={deletingCaseId === item.caseId}
+                          disabled={deletingCaseId === item.case_group_id}
                           onClick={() => void deleteCase(item)}
                         >
-                          {deletingCaseId === item.caseId
+                          {deletingCaseId === item.case_group_id
                             ? "正在刪除…"
-                            : item.lifecycleStatus === "DELETING"
+                            : item.lifecycle_status === "DELETING"
                               ? "繼續刪除"
                               : "刪除案件"}
                         </button>

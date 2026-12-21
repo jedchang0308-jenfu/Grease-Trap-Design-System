@@ -1,5 +1,4 @@
-import { fromPlatformLaunch } from "./platformLogout";
-import { requestPlatformLogout } from "./platformLogout";
+import { fromPlatformLaunch, requestPlatformLogout } from "./platformLogout";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   bindPlatformActor,
@@ -49,10 +48,12 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         )
           throw new Error();
         if (request.signal.aborted) return;
+        const standaloneLogin =
+          result.headers.get("X-Grease-Login-Mode") === "standalone";
         if (
           current === undefined &&
           result.status === 401 &&
-          result.headers.get("X-Grease-Login-Mode") !== "standalone" &&
+          !standaloneLogin &&
           fromPlatformLaunch()
         ) {
           window.location.assign(
@@ -71,9 +72,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         current = next;
         bindPlatformActor(next?.id ?? "");
         setActor(next);
-        setStandalone(
-          result.headers.get("X-Grease-Login-Mode") === "standalone",
-        );
+        setStandalone(standaloneLogin);
         setState(next ? "ready" : "login");
         window.clearTimeout(expiry);
         if (next?.expiresAt)
@@ -124,9 +123,12 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     const denied = () => void check(false);
     window.addEventListener(checkSessionEvent, denied);
     window.addEventListener("grease:retry", recheck);
-    const initial = window.setTimeout(recheck, 0);
+    let active = true;
+    queueMicrotask(() => {
+      if (active && current === undefined) recheck();
+    });
     return () => {
-      window.clearTimeout(initial);
+      active = false;
       window.clearTimeout(expiry);
       pending?.abort();
       channel?.close();
