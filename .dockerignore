@@ -2,7 +2,6 @@
 !Dockerfile
 !package.json
 !package-lock.json
-!.env.platform
 !index.html
 !tsconfig.json
 !vite*.ts
