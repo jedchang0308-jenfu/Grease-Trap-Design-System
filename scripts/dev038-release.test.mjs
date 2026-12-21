@@ -9,6 +9,7 @@ import {
   planFollowStep,
   planLoginStep,
   planDev022Step,
+  dev025Planner,
   readInventory,
   serviceName,
   jobName,
@@ -163,7 +164,7 @@ async function maintenance() {
   apply(s, await planStep("drain", s, [], maintenanceGet));
   return s;
 }
-async function inspect(s, n, planner = planStep) {
+async function inspect(s, n, planner = planStep, count = 4) {
   const step = await planner("inspect", s);
   assert.deepEqual(step.body.overrides.containerOverrides, [
     { name: "migrator", args: ["inspect"] },
@@ -183,7 +184,7 @@ async function inspect(s, n, planner = planStep) {
     completionTime: result.completionTime,
     completionStatus: "EXECUTION_SUCCEEDED",
   };
-  const plan = (await migrationPlan([])).slice(0, 4);
+  const plan = (await migrationPlan([])).slice(0, count);
   const contracts = [
     ["orgmaster_contract", "read_grease_trap_grant_v1", "text, text"],
     ["platform_contract", "read_grease_trap_principal_auth_state_v1", "text"],
@@ -231,10 +232,10 @@ async function inspect(s, n, planner = planStep) {
         })),
         pendingMigrations: plan.slice(n).map((x) => x.name),
         schema: {
-          column_count: n === 4 ? 5 : 0,
-          audit_table: n === 4,
-          audit_trigger_count: n === 4 ? 1 : 0,
-          audit_insert: n === 4,
+          column_count: n >= 4 ? 5 : 0,
+          audit_table: n >= 4,
+          audit_trigger_count: n >= 4 ? 1 : 0,
+          audit_insert: n >= 4,
         },
         contracts,
       },
@@ -575,4 +576,33 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
     apply(rollback, await run("restore", rollback));
     assert.deepEqual(await run("verify-original", rollback), prev);
   }
+  assert.throws(() => dev025Planner("a".repeat(40), "latest"));
+  const release = dev025Planner("a".repeat(40), "sha256:" + "b".repeat(64));
+  const prev = await release("verify-original", s);
+  apply(s, await release("prepare-hold", s));
+  await assert.rejects(release("bind", s));
+  apply(s, await release("drain", s, [], maintenanceGet));
+  await assert.rejects(release("inspect", s));
+  Object.assign(s.job, (await release("bind", s)).body);
+  await assert.rejects(release("bind", s));
+  const short = await inspect(s, 4, release);
+  await assert.rejects(release("migrate", s, short), /migration drift/);
+  const pre = await inspect(s, 4, release, 7);
+  await assert.rejects(release("stage", s, pre));
+  await release("migrate", s, pre);
+  s.executions[0].template.containers[0].args = ["migrate"];
+  await release("post-inspect", s);
+  const post = await inspect(s, 7, release, 7);
+  await assert.rejects(release("migrate", s, post));
+  apply(s, await release("stage", s, post));
+  apply(s, await release("promote", s, post, applicationGet));
+  assert.equal(
+    (await release("verify", s, post, applicationGet)).image.endsWith(
+      "b".repeat(64),
+    ),
+    true,
+  );
+  apply(s, await release("drain", s));
+  apply(s, await release("restore", s));
+  assert.deepEqual(await release("verify-original", s), prev);
 });

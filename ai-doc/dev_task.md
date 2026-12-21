@@ -1,6 +1,8 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
-- **DEV-038｜發布時保留案件工作**　承接 [JENFU/DEV-025](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/388)。新版維護服務支援頁面與狀態查詢，舊版維護指令保持原樣。加入原分頁恢復與搜尋內容驗證。待驗預告、提交後失聯的查回、版本交接及跨站權限。未發布。
+- **DEV-038｜發布時保留案件工作**　承接 [JENFU/DEV-025](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/388)。[本站 PR](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/29) 加入狀態、預告、原分頁恢復及案件命令查回。隔離三站由未指派開始，驗證指派後進入、503 保留草稿、單次建案重開、撤權與全域登出後皆拒絕。正式待驗。
+  - 沿用 [原站流程](reports/DEV-038-shared-sso-20261211.md)，主控核對共用容量及排程。以合併 SHA 和對應 Linux AMD64 建置收據的 sha256 摘要建立 `dev025Planner(commit, digest)`。原修訂固定 app-4c3f9ab3，原 Job 固定 9ddc4b2e。逐步重讀，禁止保存環境或重送結果不明的操作。
+  - 維護排空後 bind 同一映像。只允許 001–004 匹配且僅待 005–007 時遷移。最新 inspect 須七筆相符、無待辦才可 stage、promote、verify。回復只還原流量，保留新表及 Job，先查明未決命令及原版寫入相容性。首輪舊規劃器誤用七筆，已將四筆規則限定歷史映像。發布規劃九項隔離通過，含舊帳本拒絕、排空、切換及回復。
 
 - **2026-12-12 DEV-038 正式登出相容修正已發布**：來源 1d33d08、PR #12、revision grease-trap-prod-logout-1d33d08 承接 100%，兩套 CI 成功。正式登出 303 → session 401；合法 /cases/new 書籤正常 SSO 回返後 session 200。更正：該路徑是建立頁，正式可見清單為空，已保存案件資料讀回仍無樣本；隔離真保存案件及同案書籤已通過，不混稱正式 PASS。發布／範圍更正、封存索引位置與完整 SHA-256 集中於[既有 DEV-038 交接報告](reports/DEV-038-shared-sso-20261211.md#production-logout-20261212)。
 
