@@ -67,14 +67,15 @@ export async function createSession(
     "SELECT principal_id, employee_id, assignment_version, valid_until FROM orgmaster_contract.read_grease_trap_grant_v1($1, $2)",
     [principalId, employeeId],
   );
-  // The OrgMaster v1 projection admits both explicit users and exact-App
-  // application_system_admin appointments. Every admitted principal shares
-  // this product's read/write/delete capabilities.
+  // OrgMaster resolves explicit users, App administrators and inherited
+  // platform access into one versioned grant. Never infer it from SSO claims.
   const grant = grants.rows[0];
   if (
     grants.rowCount !== 1 ||
     grant.principal_id !== principalId ||
     grant.employee_id !== employeeId ||
+    !Number.isSafeInteger(handoff.authorization.assignmentVersion) ||
+    handoff.authorization.assignmentVersion < 1 ||
     Number(grant.assignment_version) !== handoff.authorization.assignmentVersion
   )
     throw httpError(403, "目前沒有此系統的有效資格。");
