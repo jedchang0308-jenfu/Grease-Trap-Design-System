@@ -80,6 +80,7 @@ it.skipIf(!url)(
           "003_session_scope_audit.sql",
           "004_local_persistent_sessions.sql",
           "005_case_operations.sql",
+          "006_release_notice.sql",
         ]);
         expect(
           (
@@ -99,12 +100,17 @@ it.skipIf(!url)(
         ).toEqual([
           "004_local_persistent_sessions.sql",
           "005_case_operations.sql",
+          "006_release_notice.sql",
         ]);
         await apply("004_local_persistent_sessions.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
-        ).toEqual(["005_case_operations.sql"]);
+        ).toEqual(["005_case_operations.sql", "006_release_notice.sql"]);
         await apply("005_case_operations.sql");
+        expect(
+          (await inspectReleaseDatabase(client)).pendingMigrations,
+        ).toEqual(["006_release_notice.sql"]);
+        await apply("006_release_notice.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
         ).toEqual([]);

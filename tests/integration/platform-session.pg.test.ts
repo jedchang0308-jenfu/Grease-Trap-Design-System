@@ -8,6 +8,7 @@ import { chromium } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../../server/app";
 import { migrations } from "../../server/migration-plan";
+import { changeReleaseNotice } from "../../scripts/dev025-release-notice";
 import {
   beginLogin,
   cookie,
@@ -85,6 +86,33 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       await p.locator("#case-search").waitFor();
       expect(await p.locator("#case-search").inputValue()).toBe("本機");
       expect(new URL(p.url()).pathname).toBe("/cases");
+      const notice = {
+        action: "schedule",
+        revision: 0,
+        eventId: crypto.randomUUID(),
+        scope: "writes",
+        startsAt: new Date(Date.now() + 180000).toISOString(),
+        expiresAt: new Date(Date.now() + 600000).toISOString(),
+      } as const;
+      await changeReleaseNotice(pool, "A", notice);
+      await foreground();
+      await p.getByText(/預計暫停寫入/).waitFor();
+      expect(await p.locator("#case-search").inputValue()).toBe("本機");
+      await expect(
+        changeReleaseNotice(pool, "B", {
+          ...notice,
+          action: "cancel",
+          revision: 1,
+        }),
+      ).rejects.toThrow("NOTICE_CONFLICT");
+      await changeReleaseNotice(pool, "A", {
+        ...notice,
+        action: "cancel",
+        revision: 1,
+      });
+      await foreground();
+      await p.getByText(/預計暫停寫入/).waitFor({ state: "hidden" });
+      await p.locator("#case-search").waitFor();
       ready = false;
       await foreground();
       const retry = p.getByRole("button", { name: "連線未完成，重新連線" });

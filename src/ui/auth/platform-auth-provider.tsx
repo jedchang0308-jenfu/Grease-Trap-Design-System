@@ -21,6 +21,70 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   const [standalone, setStandalone] = useState(false);
   const [actor, setActor] = useState<Actor | null>(null);
   const [maintenance, setMaintenance] = useState(false);
+  const [schedule, setSchedule] = useState("");
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    let expiry: number | undefined;
+    async function read() {
+      pending?.abort();
+      if (document.hidden) return;
+      const request = new AbortController();
+      pending = request;
+      try {
+        const response = await fetch("/api/service-status", {
+          credentials: "omit",
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
+        });
+        const data = await response.json();
+        if (request.signal.aborted) return;
+        if (response.status === 503 && data.code === "SERVICE_MAINTENANCE") {
+          window.dispatchEvent(new Event(checkSessionEvent));
+          return;
+        }
+        if (
+          !response.ok ||
+          data.version !== 1 ||
+          !data.eventId ||
+          !(Date.parse(data.expiresAt) > Date.now())
+        )
+          return;
+        if (data.state === "ready" && data.scope === "all") setSchedule("");
+        if (
+          data.state === "scheduled" &&
+          ["all", "writes"].includes(data.scope) &&
+          Date.parse(data.startsAt) > Date.now() &&
+          Date.parse(data.startsAt) < Date.parse(data.expiresAt)
+        ) {
+          setSchedule(
+            (data.scope === "writes" ? "預計暫停寫入" : "預計更新系統") +
+              "（" +
+              new Date(data.startsAt).toLocaleString("zh-TW") +
+              "），請先儲存工作。",
+          );
+          window.clearTimeout(expiry);
+          expiry = window.setTimeout(
+            () => setSchedule(""),
+            Date.parse(data.startsAt) - Date.now(),
+          );
+        }
+      } catch {
+        /* The session check owns visibility and denial. */
+      }
+    }
+    void read();
+    const timer = window.setInterval(read, 60000);
+    document.addEventListener("visibilitychange", read);
+    window.addEventListener("online", read);
+    return () => {
+      pending?.abort();
+      window.clearInterval(timer);
+      window.clearTimeout(expiry);
+      document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("online", read);
+    };
+  }, []);
   useEffect(() => {
     let current: Actor | null | undefined;
     let pending: AbortController | undefined;
@@ -186,6 +250,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   }
   return (
     <>
+      {schedule && state === "ready" && <aside role="status">{schedule}</aside>}
       {state === "loading" && <div role="status">確認登入狀態中…</div>}
       {state === "error" && (
         <section role="status">

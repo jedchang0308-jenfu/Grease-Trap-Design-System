@@ -98,7 +98,26 @@ export function createApp(
       const path = url.pathname;
       const method = req.method ?? "";
       if (path === "/api/service-status" && method === "GET") {
+        const notice = (
+          await pool.query(
+            "SELECT event_id,scope,starts_at,updated_at,expires_at FROM grease_trap_core.release_notice WHERE expires_at > CURRENT_TIMESTAMP",
+          )
+        ).rows[0];
         const now = Date.now();
+        if (notice) {
+          res.setHeader("Retry-After", "15");
+          if (notice.starts_at.getTime() <= now)
+            return json(res, 503, { code: "STATUS_UNCONFIRMED" });
+          return json(res, 200, {
+            version: 1,
+            state: "scheduled",
+            scope: notice.scope,
+            eventId: notice.event_id,
+            startsAt: notice.starts_at,
+            updatedAt: notice.updated_at,
+            expiresAt: notice.expires_at,
+          });
+        }
         return json(res, 200, {
           version: 1,
           state: "ready",
