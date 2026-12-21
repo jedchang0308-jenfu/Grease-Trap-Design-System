@@ -519,7 +519,7 @@ export const planLoginStep = program({
 });
 export const planDev022Step = program({
   old: site + "-app-d6e31048",
-  hold: site + "-hold-4c3f9ab3",
+  hold: site + "-hold-4c3f9ab3-r2",
   candidate: site + "-app-4c3f9ab3",
   activeImage:
     repo + "301fe318ce3214be32667e729ad2262b50784efda927f3576489402be9cda591",
