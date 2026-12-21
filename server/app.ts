@@ -97,6 +97,17 @@ export function createApp(
         throw httpError(400, "本機入口與啟動設定不符。");
       const path = url.pathname;
       const method = req.method ?? "";
+      if (path === "/api/service-status" && method === "GET") {
+        const now = Date.now();
+        return json(res, 200, {
+          version: 1,
+          state: "ready",
+          scope: "all",
+          eventId: "grease-serving",
+          updatedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + 90000).toISOString(),
+        });
+      }
       res.setHeader("X-Grease-Login-Mode", config.local?.mode ?? "integrated");
       if (
         !["GET", "HEAD"].includes(method) &&

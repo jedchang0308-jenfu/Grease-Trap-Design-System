@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import {
+  holdingTemplate,
   planStep,
   planFollowStep,
   planLoginStep,
@@ -249,7 +250,8 @@ test("Holding command needs only node:http and never serves business data", asyn
   const { body } = await planStep("prepare-hold", init());
   assert.equal(body.traffic[0].revision, original);
   assert.equal(body.traffic[0].percent, 100);
-  const c = body.template.containers[0];
+  const c = holdingTemplate("grease-trap-prod-hold-dev025").containers[0];
+  assert.notEqual(c.args[2], body.template.containers[0].args[2]);
   assert.equal(c.env, undefined);
   assert.equal(body.template.vpcAccess, undefined);
   let server;
@@ -272,6 +274,18 @@ test("Holding command needs only node:http and never serves business data", asyn
   await once(server, "listening");
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
+    const page = await fetch(origin + "/cases/new", {
+      headers: { Accept: "text/html" },
+    });
+    assert.equal(page.status, 503);
+    assert.match(await page.text(), /系統更新中/);
+    const signal = await fetch(origin + "/api/service-status");
+    assert.equal(signal.headers.has("set-cookie"), false);
+    assert.equal((await signal.json()).state, "maintenance");
+    const api = await fetch(origin + "/api/auth/session", {
+      headers: { Accept: "application/json" },
+    });
+    assert.equal((await api.json()).code, "SERVICE_MAINTENANCE");
     for (const path of ["/healthz", "/maintenance-ready"]) {
       const r = await fetch(origin + path);
       assert.equal(r.status, 200);

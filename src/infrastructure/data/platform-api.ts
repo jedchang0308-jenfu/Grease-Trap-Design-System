@@ -19,6 +19,7 @@ export async function platformRequest<T>(
   } = {},
 ): Promise<T> {
   const headers = new Headers();
+  headers.set("Accept", "application/json");
   if (options.body !== undefined)
     headers.set("Content-Type", "application/json");
   if (actorHeader) headers.set("X-Grease-Actor", actorHeader);
@@ -34,7 +35,31 @@ export async function platformRequest<T>(
     return options.previous.value;
   if (response.status === 401 || response.status === 403)
     window.dispatchEvent(new Event(checkSessionEvent));
-  const payload: unknown = await response.json();
+  const raw = await response.text();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    payload = undefined;
+  }
+  if (response.status === 503)
+    window.dispatchEvent(new Event(checkSessionEvent));
+  if (!payload || typeof payload !== "object" || response.status >= 500) {
+    const writing = options.method && options.method !== "GET";
+    const maintenance =
+      response.status === 503 &&
+      (raw.trim() === "系統維護中，請稍後再試。" ||
+        (payload as { code?: string } | undefined)?.code ===
+          "SERVICE_MAINTENANCE");
+    throw new AppProblem({
+      code: maintenance ? "SERVICE_MAINTENANCE" : "SERVICE_UNAVAILABLE",
+      title: maintenance ? "系統更新中" : "暫時無法確認案件狀態",
+      userMessage: writing
+        ? "尚未確認儲存結果，請先查回案件，勿重複送出。"
+        : "請保留此頁面，待連線恢復後再查看。",
+      retryable: !writing,
+    });
+  }
   if (!response.ok) {
     const details = payload as Partial<ProblemDetails> & {
       problem?: ProblemDetails;

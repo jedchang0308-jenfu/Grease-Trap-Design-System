@@ -38,11 +38,30 @@ const legacyCode = `require("node:http").createServer((req,res)=>{
  res.writeHead(503,{"Cache-Control":"no-store","Retry-After":"60","Content-Type":"text/plain; charset=utf-8"});
  res.end("系統維護中，請稍後再試。")
 }).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
-const noDbCode = legacyCode.replace(
+const originalHoldingCode = legacyCode.replace(
   'req.url==="/healthz"',
   '(req.url==="/healthz"||req.url==="/maintenance-ready")&&req.method==="GET"',
 );
-function holdingTemplate(revision = hold) {
+// The old public checks request */*; retain their exact text response.
+const noDbCode = `require("node:http").createServer((req,res)=>{
+ if((req.url==="/healthz"||req.url==="/maintenance-ready")&&req.method==="GET"){res.writeHead(200);return res.end("holding")}
+ const path=req.url.split("?",1)[0];
+ const status=path==="/api/service-status";
+ const api=status||(path.startsWith("/api/")&&(/application\\/json/.test(req.headers.accept||"")||req.headers["x-grease-actor"]));
+ const page=!path.startsWith("/api/")&&req.method==="GET"&&(req.headers.accept||"").includes("text/html");
+ res.writeHead(503,{"Cache-Control":"no-store","Retry-After":"60","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","Content-Type":(api?"application/json":page?"text/html":"text/plain")+"; charset=utf-8"});
+ if(api)return res.end(JSON.stringify({code:"SERVICE_MAINTENANCE",retryAfterSeconds:60,...(status?{version:1,state:"maintenance",scope:"all",eventId:"grease-holding",updatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+90000).toISOString()}:{})}));
+ if(page)return res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>油脂截留器計算系統更新中</title><main style="max-width:28rem;margin:12vh auto;padding:2rem;font:1rem/1.7 system-ui;color:#154347"><strong>油脂截留器計算系統</strong><h1>系統更新中</h1><p>請保留編輯中的分頁，已送出的案件請勿重複送出。</p><p role="status">每分鐘自動檢查一次，恢復後將返回案件頁面。</p><button type="button">立即檢查</button></main><script>const b=document.querySelector("button");async function check(){if(b.disabled||document.hidden)return;b.disabled=true;try{const r=await fetch("/api/service-status",{credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});if(r.ok&&(await r.json()).state==="ready")location.replace(location.pathname.startsWith("/cases/")?location.pathname:"/cases")}catch{}finally{b.disabled=false}}b.onclick=check;setInterval(check,60000);document.addEventListener("visibilitychange",check)</script></html>');
+ res.end("系統維護中，請稍後再試。")
+}).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
+// Do not change the command of a revision already bound to a historical plan.
+export function holdingTemplate(revision = hold) {
+  const previous = [
+    hold,
+    site + "-hold-eeac6c07",
+    site + "-hold-d6e31048-r2",
+    site + "-hold-4c3f9ab3-r2",
+  ];
   return {
     revision,
     serviceAccount: account("runtime"),
@@ -57,7 +76,11 @@ function holdingTemplate(revision = hold) {
         args: [
           "--input-type=commonjs",
           "-e",
-          revision === failedHold ? legacyCode : noDbCode,
+          revision === failedHold
+            ? legacyCode
+            : previous.includes(revision)
+              ? originalHoldingCode
+              : noDbCode,
         ],
         ports: [{ name: "http1", containerPort: 8080 }],
         resources: { limits: { cpu: "1", memory: "256Mi" }, cpuIdle: true },

@@ -19,10 +19,12 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   );
   const [standalone, setStandalone] = useState(false);
   const [actor, setActor] = useState<Actor | null>(null);
+  const [maintenance, setMaintenance] = useState(false);
   useEffect(() => {
     let current: Actor | null | undefined;
     let pending: AbortController | undefined;
     let expiry: number | undefined;
+    let retry: number | undefined;
     const channel =
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("grease-session")
@@ -30,14 +32,35 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     async function check(refresh = true, silent = false) {
       if (pending || document.hidden) return;
       const request = new AbortController();
+      window.clearTimeout(retry);
       pending = request;
       if (!silent) setState("loading");
+      let delay = 15000;
+      let holding = false;
       try {
         const result = await fetch("/api/auth/session", {
           cache: "no-store",
+          headers: { Accept: "application/json" },
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
         });
-        if (!result.ok && result.status !== 401) throw new Error();
+        if (result.status === 503) {
+          const text = await result.text();
+          holding =
+            text.trim() === "系統維護中，請稍後再試。" ||
+            (result.headers
+              .get("content-type")
+              ?.startsWith("application/json") === true &&
+              JSON.parse(text)?.code === "SERVICE_MAINTENANCE");
+          const seconds = Number(result.headers.get("retry-after"));
+          if (seconds > 0 && Number.isSafeInteger(seconds))
+            delay = Math.min(seconds * 1000, 2147483647);
+          throw new Error();
+        }
+        if (
+          !result.ok &&
+          (result.status !== 401 || (await result.json()).code !== "HTTP_401")
+        )
+          throw new Error();
         const next: Actor | null =
           result.status === 401 ? null : (await result.json()).actor;
         if (
@@ -72,6 +95,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         current = next;
         bindPlatformActor(next?.id ?? "");
         setActor(next);
+        setMaintenance(false);
         setStandalone(standaloneLogin);
         setState(next ? "ready" : "login");
         window.clearTimeout(expiry);
@@ -82,12 +106,17 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           );
         if (same && refresh) window.dispatchEvent(new Event(refreshListEvent));
       } catch {
-        if (!request.signal.aborted) setState("error");
+        if (!request.signal.aborted) {
+          setMaintenance(holding);
+          setState("error");
+          retry = window.setTimeout(recheck, delay);
+        }
       } finally {
         if (pending === request) pending = undefined;
       }
     }
     function hide() {
+      window.clearTimeout(retry);
       pending?.abort();
       pending = undefined;
       setState("loading");
@@ -123,12 +152,14 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     const denied = () => void check(false);
     window.addEventListener(checkSessionEvent, denied);
     window.addEventListener("grease:retry", recheck);
+    window.addEventListener("online", recheck);
     let active = true;
     queueMicrotask(() => {
       if (active && current === undefined) recheck();
     });
     return () => {
       active = false;
+      window.clearTimeout(retry);
       window.clearTimeout(expiry);
       pending?.abort();
       channel?.close();
@@ -138,6 +169,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("pageshow", restore);
       window.removeEventListener(checkSessionEvent, denied);
       window.removeEventListener("grease:retry", recheck);
+      window.removeEventListener("online", recheck);
     };
   }, []);
   if (state === "login") {
@@ -155,9 +187,19 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     <>
       {state === "loading" && <div role="status">確認登入狀態中…</div>}
       {state === "error" && (
-        <button onClick={() => window.dispatchEvent(new Event("grease:retry"))}>
-          連線未完成，重新連線
-        </button>
+        <section role="status">
+          <p>
+            {maintenance
+              ? "系統更新中，恢復後會自動確認原登入。"
+              : "暫時無法確認登入狀態，正在重新連線。"}
+          </p>
+          <p>請保留此頁面，已送出的案件請勿重複送出。</p>
+          <button
+            onClick={() => window.dispatchEvent(new Event("grease:retry"))}
+          >
+            連線未完成，重新連線
+          </button>
+        </section>
       )}
       {actor && (
         <div key={actor.id} hidden={state !== "ready"}>

@@ -61,6 +61,30 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       await foreground();
       await same;
       expect(calls.filter((x) => x === "/api/cases")).toHaveLength(2);
+      const status = await fetch(local.appOrigin + "/api/service-status");
+      expect(status.headers.has("set-cookie")).toBe(false);
+      expect(await status.json()).toMatchObject({
+        state: "ready",
+        scope: "all",
+        version: 1,
+      });
+      await p.route(
+        "**/api/auth/session",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "text/plain",
+            body: "系統維護中，請稍後再試。",
+          }),
+        { times: 1 },
+      );
+      await foreground();
+      await p.getByText(/系統更新中/).waitFor();
+      expect(await p.locator("#case-search").isVisible()).toBe(false);
+      await p.evaluate(() => window.dispatchEvent(new Event("online")));
+      await p.locator("#case-search").waitFor();
+      expect(await p.locator("#case-search").inputValue()).toBe("本機");
+      expect(new URL(p.url()).pathname).toBe("/cases");
       ready = false;
       await foreground();
       const retry = p.getByRole("button", { name: "連線未完成，重新連線" });
