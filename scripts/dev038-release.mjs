@@ -517,6 +517,16 @@ export const planLoginStep = program({
   image:
     repo + "301fe318ce3214be32667e729ad2262b50784efda927f3576489402be9cda591",
 });
+export const planDev022Step = program({
+  old: site + "-app-d6e31048",
+  hold: site + "-hold-4c3f9ab3",
+  candidate: site + "-app-4c3f9ab3",
+  activeImage:
+    repo + "301fe318ce3214be32667e729ad2262b50784efda927f3576489402be9cda591",
+  image:
+    repo + "4dc72c70567c11eff5115ee96d205b123686fdd438db2622c49054f05df7cc17",
+});
+
 async function plan(profile, step, snapshot, logs, publicGet) {
   const { old, hold, candidate, activeImage, image } = profile;
   const { service, job } = snapshot;
