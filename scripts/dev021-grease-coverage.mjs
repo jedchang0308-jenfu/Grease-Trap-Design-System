@@ -42,6 +42,7 @@ const files = [
   "db/migrations/004_local_persistent_sessions.sql",
   "db/migrations/005_case_operations.sql",
   "db/migrations/006_release_notice.sql",
+  "db/migrations/007_case_operation_binding.sql",
   "db/local/standalone.sql",
 ];
 const sources = Object.fromEntries(

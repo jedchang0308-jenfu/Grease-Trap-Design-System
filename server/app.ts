@@ -297,6 +297,12 @@ export function createApp(
             return res.end();
           }
         }
+        const completed =
+          /^\/api\/cases\/operations\/([a-f0-9-]{36})\/cases(?:\/|$)/.exec(
+            path,
+          );
+        if (completed)
+          res.setHeader("X-Grease-Committed-Operation", completed[1]);
         return json(res, 200, value);
       }
       if (!["GET", "HEAD"].includes(method) || path.startsWith("/api/"))

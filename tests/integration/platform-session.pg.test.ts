@@ -225,6 +225,17 @@ it.skipIf(!url)(
         ]);
         expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
         const created = attempts.find((r) => r.ok)!;
+        expect(created.headers.get("X-Grease-Committed-Operation")).toBe(
+          operation.split("/").at(-1),
+        );
+        const mismatch = await call("POST", operation + "/cases", {
+          ...createInput,
+          title: "其他內容",
+        });
+        expect(mismatch.status).toBe(409);
+        expect((await mismatch.json()).userMessage).toContain(
+          "與原操作內容不符",
+        );
         expect(created.status).toBe(200);
         const record = await created.json();
         const base = "/api/cases/" + record.case_group_id;

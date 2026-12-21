@@ -132,6 +132,7 @@ describe.skipIf(!url)(
         { name: "004_local_persistent_sessions.sql", origin: "executed" },
         { name: "005_case_operations.sql", origin: "executed" },
         { name: "006_release_notice.sql", origin: "executed" },
+        { name: "007_case_operation_binding.sql", origin: "executed" },
         { name: "local/002_app_administrator.sql", origin: "executed" },
         {
           name: "local/003_legacy_case_number_compatibility.sql",

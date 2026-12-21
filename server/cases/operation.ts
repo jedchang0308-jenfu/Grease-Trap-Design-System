@@ -1,4 +1,5 @@
 import { routeCaseRequest, type CaseRequest } from "./http";
+import { createHash } from "node:crypto";
 
 // Only the new route accepts tracked commands. An older revision cannot
 // accidentally commit a command without its receipt by ignoring a new header.
@@ -26,6 +27,9 @@ export async function routeCaseOperation(
     lookup ? "read" : method === "DELETE" ? "delete" : "write",
   );
   const identity = [id, actor.id, source, issuer];
+  const digest = createHash("sha256")
+    .update(JSON.stringify([method, target, request.body]))
+    .digest("hex");
   // Closing a still unobserved command fences any late arrival. If it is in
   // flight the close waits for commit/rollback and returns the actual outcome.
   if (!lookup)
@@ -35,17 +39,25 @@ export async function routeCaseOperation(
     );
   const receipt = (
     await client.query(
-      `SELECT outcome,case_group_id AS "caseId"
+      `SELECT outcome,case_group_id AS "caseId",command_digest
  FROM grease_trap_core.case_operations WHERE operation_id=$1 AND principal_id=$2
  AND identity_source=$3 AND identity_issuer=$4`,
       identity,
     )
   ).rows[0];
-  if (lookup) return receipt ?? { outcome: "unknown" };
-  if (close && receipt) return receipt;
+  if (lookup || (close && receipt))
+    return receipt
+      ? { outcome: receipt.outcome, caseId: receipt.caseId }
+      : { outcome: "unknown" };
   const conflict = () =>
     Object.assign(new Error("操作識別碼已使用，請查回案件。"), { status: 409 });
-  if (receipt) throw conflict();
+  if (receipt) {
+    if (receipt.command_digest && receipt.command_digest !== digest)
+      throw Object.assign(new Error("操作識別碼與原操作內容不符。"), {
+        status: 409,
+      });
+    throw conflict();
+  }
   const result = close
     ? { outcome: "closed" }
     : await routeCaseRequest({ ...request, pathname: "/api" + target });
@@ -60,9 +72,21 @@ export async function routeCaseOperation(
       : "committed";
   const inserted = await client.query(
     `INSERT INTO grease_trap_core.case_operations
- (operation_id,principal_id,identity_source,identity_issuer,outcome,case_group_id)
- VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-    [...identity, outcome, caseId],
+ (operation_id,principal_id,identity_source,identity_issuer,outcome,case_group_id,command_digest,command_kind)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+    [
+      ...identity,
+      outcome,
+      caseId,
+      digest,
+      close
+        ? "close"
+        : method === "DELETE"
+          ? "delete"
+          : target.replace(/\/$/, "").split("/").at(-1) === "cases"
+            ? "create"
+            : target.replace(/\/$/, "").split("/").at(-1),
+    ],
   );
   if (!inserted.rowCount) throw conflict();
   return result;

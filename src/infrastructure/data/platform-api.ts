@@ -66,6 +66,12 @@ export async function platformRequest<T>(
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
     });
+    if (
+      id &&
+      response.ok &&
+      response.headers.get("X-Grease-Committed-Operation") !== id
+    )
+      throw uncertain();
     if (response.status === 304 && options.previous)
       return options.previous.value;
     if (response.status === 401 || response.status === 403)

@@ -30,6 +30,10 @@ const checksums = [
     "006_release_notice.sql",
     "6de2a6f943f38a632eb2c75dca0c4a882e4248f828538d5686e16d1868cbd4a6",
   ],
+  [
+    "007_case_operation_binding.sql",
+    "d7f4961c4d9f3598aa4391aa303c09ad15b952c1d5f600e30290119fe621935e",
+  ],
 ].map(([name, sha256]) => ({ name, sha256 }));
 const target = {
   database: "jenfu_prod",
@@ -105,7 +109,7 @@ it("admits only the existing production migration job, without local or service 
     );
 });
 
-it.each([2, 3, 4, 5, 6])(
+it.each([2, 3, 4, 5, 6, 7])(
   "inspects a legal migration prefix (migration count=%s), always rolling back",
   async (migrationCount) => {
     const f = fixture(migrationCount);
