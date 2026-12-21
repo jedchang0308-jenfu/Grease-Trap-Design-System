@@ -10,6 +10,7 @@ import {
   planLoginStep,
   planDev022Step,
   dev025Planner,
+  clockReleasePlanner,
   readInventory,
   serviceName,
   jobName,
@@ -577,7 +578,10 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
     assert.deepEqual(await run("verify-original", rollback), prev);
   }
   assert.throws(() => dev025Planner("a".repeat(40), "latest"));
-  const release = dev025Planner("a".repeat(40), "sha256:" + "b".repeat(64));
+  const release = dev025Planner(
+    "f499f505e80d2518a2ea0d058ec84db941e06efb",
+    "sha256:cb4c49a6af4db2e2ca335372f48cb0ac698e480203ca97454606ced447386f44",
+  );
   const prev = await release("verify-original", s);
   apply(s, await release("prepare-hold", s));
   await assert.rejects(release("bind", s));
@@ -598,10 +602,24 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   apply(s, await release("promote", s, post, applicationGet));
   assert.equal(
     (await release("verify", s, post, applicationGet)).image.endsWith(
-      "b".repeat(64),
+      "cb4c49a6af4db2e2ca335372f48cb0ac698e480203ca97454606ced447386f44",
     ),
     true,
   );
+  const next = structuredClone(s);
+  const clock = clockReleasePlanner("c".repeat(40), "sha256:" + "d".repeat(64));
+  const baseline = await clock("verify-original", next);
+  apply(next, await clock("prepare-hold", next));
+  apply(next, await clock("drain", next, [], maintenanceGet));
+  Object.assign(next.job, (await clock("bind", next)).body);
+  await assert.rejects(clock("migrate", next), /program only/);
+  const logs7 = await inspect(next, 7, clock, 7);
+  apply(next, await clock("stage", next, logs7));
+  apply(next, await clock("promote", next, logs7, applicationGet));
+  await clock("verify", next, logs7, applicationGet);
+  apply(next, await clock("drain", next));
+  apply(next, await clock("restore", next));
+  assert.deepEqual(await clock("verify-original", next), baseline);
   apply(s, await release("drain", s));
   apply(s, await release("restore", s));
   assert.deepEqual(await release("verify-original", s), prev);

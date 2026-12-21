@@ -51,7 +51,7 @@ const noDbCode = `require("node:http").createServer((req,res)=>{
  const page=!path.startsWith("/api/")&&req.method==="GET"&&(req.headers.accept||"").includes("text/html");
  res.writeHead(503,{"Cache-Control":"no-store","Retry-After":"60","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","Content-Type":(api?"application/json":page?"text/html":"text/plain")+"; charset=utf-8"});
  if(api)return res.end(JSON.stringify({code:"SERVICE_MAINTENANCE",retryAfterSeconds:60,...(status?{version:1,state:"maintenance",scope:"all",eventId:"grease-holding",updatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+90000).toISOString()}:{})}));
- if(page)return res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>油脂截留器計算系統更新中</title><main style="max-width:28rem;margin:12vh auto;padding:2rem;font:1rem/1.7 system-ui;color:#154347"><strong>油脂截留器計算系統</strong><h1>系統更新中</h1><p>請保留編輯中的分頁，已送出的案件請勿重複送出。</p><p role="status">每分鐘自動檢查一次，恢復後將返回案件頁面。</p><button type="button">立即檢查</button></main><script>const b=document.querySelector("button");async function check(){if(b.disabled||document.hidden)return;b.disabled=true;try{const r=await fetch("/api/service-status",{credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});const d=await r.json();if(r.ok&&d.version===1&&d.eventId&&d.scope==="all"&&d.state==="ready"&&Date.parse(d.updatedAt)<=Date.now()&&Date.parse(d.expiresAt)>Date.now())location.replace(location.pathname.startsWith("/cases/")?location.pathname:"/cases")}catch{}finally{b.disabled=false}}b.onclick=check;setInterval(check,60000);document.addEventListener("visibilitychange",check)</script></html>');
+ if(page)return res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>油脂截留器計算系統更新中</title><main style="max-width:28rem;margin:12vh auto;padding:2rem;font:1rem/1.7 system-ui;color:#154347"><strong>油脂截留器計算系統</strong><h1>系統更新中</h1><p>請保留編輯中的分頁，已送出的案件請勿重複送出。</p><p role="status">每分鐘自動檢查一次，恢復後將返回案件頁面。</p><button type="button">立即檢查</button></main><script>const b=document.querySelector("button");async function check(){if(b.disabled||document.hidden)return;b.disabled=true;try{const r=await fetch("/api/service-status",{credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});const d=await r.json();if(r.ok&&d.version===1&&d.eventId&&d.scope==="all"&&d.state==="ready"&&Date.parse(d.updatedAt)<=Date.now()+2000&&Date.parse(d.updatedAt)<Date.parse(d.expiresAt)&&Date.parse(d.expiresAt)>Date.now())location.replace(location.pathname.startsWith("/cases/")?location.pathname:"/cases")}catch{}finally{b.disabled=false}}b.onclick=check;setInterval(check,60000);document.addEventListener("visibilitychange",check)</script></html>');
  res.end("系統維護中，請稍後再試。")
 }).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
 // Do not change the command of a revision already bound to a historical plan.
@@ -80,7 +80,12 @@ export function holdingTemplate(revision = hold) {
             ? legacyCode
             : previous.includes(revision)
               ? originalHoldingCode
-              : noDbCode,
+              : revision === site + "-hold-f499f505e80d"
+                ? noDbCode.replace(
+                    "Date.now()+2000&&Date.parse(d.updatedAt)<Date.parse(d.expiresAt)",
+                    "Date.now()",
+                  )
+                : noDbCode,
         ],
         ports: [{ name: "http1", containerPort: 8080 }],
         resources: { limits: { cpu: "1", memory: "256Mi" }, cpuIdle: true },
@@ -569,6 +574,19 @@ export const planDev022Step = program(dev022);
 // Caller verifies the merged source and its linux/amd64 manifest in the
 // owner build receipt. The planner never resolves mutable tags.
 export function dev025Planner(commit, digest) {
+  return noticeRelease(commit, digest, dev022, image, true);
+}
+
+const released = {
+  candidate: site + "-app-f499f505e80d",
+  image:
+    repo + "cb4c49a6af4db2e2ca335372f48cb0ac698e480203ca97454606ced447386f44",
+};
+export function clockReleasePlanner(commit, digest) {
+  return noticeRelease(commit, digest, released, released.image, false);
+}
+
+function noticeRelease(commit, digest, base, previousJob, migration) {
   assert(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit), "source");
   assert(
     typeof digest === "string" && /^sha256:[0-9a-f]{64}$/.test(digest),
@@ -587,14 +605,18 @@ export function dev025Planner(commit, digest) {
     "historical image",
   );
   const profile = {
-    old: dev022.candidate,
-    activeImage: dev022.image,
+    old: base.candidate,
+    activeImage: base.image,
     hold: site + "-hold-" + commit.slice(0, 12),
     candidate: site + "-app-" + commit.slice(0, 12),
     image: target,
     jobImage: target,
   };
   return async (step, snapshot, logs = [], publicGet) => {
+    if (!migration) {
+      assert(target !== previousJob, "historical image");
+      assert(step !== "migrate" && step !== "post-inspect", "program only");
+    }
     assert(
       [...programSteps, "bind", "migrate", "post-inspect"].includes(step),
       "unknown step",
@@ -605,7 +627,7 @@ export function dev025Planner(commit, digest) {
     checkJob(
       snapshot.job,
       false,
-      before || (recovery && current === image) ? image : target,
+      before || (recovery && current === previousJob) ? previousJob : target,
     );
     return plan(profile, step, snapshot, logs, publicGet);
   };

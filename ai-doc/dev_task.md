@@ -1,5 +1,7 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
+- [正式七筆基線](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/31#issuecomment-7923147149) 為 f499f505e80d。後續時差修正以 clockReleasePlanner 綁定現役程式與 Job，原步驟排空後只允許 bind、inspect，禁止再次遷移。七筆都符合才可進候選。狀態更新時間容忍裝置慢兩秒，不放寬到期。
+
 - **DEV-038｜發布時保留案件工作**　承接 [JENFU/DEV-025](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/388)。[本站 PR](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/29) 加入狀態、預告、原分頁恢復及案件命令查回。隔離三站由未指派開始，驗證指派後進入、503 保留草稿、單次建案重開、撤權與全域登出後皆拒絕。正式待驗。
   - 沿用 [原站流程](reports/DEV-038-shared-sso-20261211.md)，主控核對共用容量及排程。以合併 SHA 和對應 Linux AMD64 建置收據的 sha256 摘要建立 `dev025Planner(commit, digest)`。原修訂固定 app-4c3f9ab3，原 Job 固定 9ddc4b2e。逐步重讀，禁止保存環境或重送結果不明的操作。
   - 維護排空後 bind 同一映像。只允許 001–004 匹配且僅待 005–007 時遷移。最新 inspect 須七筆相符、無待辦才可 stage、promote、verify。回復只還原流量，保留新表及 Job，先查明未決命令及原版寫入相容性。首輪舊規劃器誤用七筆，已將四筆規則限定歷史映像。發布規劃九項隔離通過，含舊帳本拒絕、排空、切換及回復。

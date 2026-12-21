@@ -27,7 +27,8 @@ export function readyForWrites(
     !!d.eventId.trim() &&
     typeof d.updatedAt === "string" &&
     typeof d.expiresAt === "string" &&
-    Date.parse(d.updatedAt) <= now &&
+    Date.parse(d.updatedAt) <= now + 2000 &&
+    Date.parse(d.updatedAt) < Date.parse(d.expiresAt) &&
     Date.parse(d.expiresAt) > now
   );
 }
