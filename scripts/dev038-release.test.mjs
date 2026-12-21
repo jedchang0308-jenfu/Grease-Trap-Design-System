@@ -4,10 +4,12 @@ import { runInNewContext } from "node:vm";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import {
+  holdingTemplate,
   planStep,
   planFollowStep,
   planLoginStep,
   planDev022Step,
+  dev025Planner,
   readInventory,
   serviceName,
   jobName,
@@ -162,7 +164,7 @@ async function maintenance() {
   apply(s, await planStep("drain", s, [], maintenanceGet));
   return s;
 }
-async function inspect(s, n, planner = planStep) {
+async function inspect(s, n, planner = planStep, count = 4) {
   const step = await planner("inspect", s);
   assert.deepEqual(step.body.overrides.containerOverrides, [
     { name: "migrator", args: ["inspect"] },
@@ -182,7 +184,7 @@ async function inspect(s, n, planner = planStep) {
     completionTime: result.completionTime,
     completionStatus: "EXECUTION_SUCCEEDED",
   };
-  const plan = await migrationPlan([]);
+  const plan = (await migrationPlan([])).slice(0, count);
   const contracts = [
     ["orgmaster_contract", "read_grease_trap_grant_v1", "text, text"],
     ["platform_contract", "read_grease_trap_principal_auth_state_v1", "text"],
@@ -230,10 +232,10 @@ async function inspect(s, n, planner = planStep) {
         })),
         pendingMigrations: plan.slice(n).map((x) => x.name),
         schema: {
-          column_count: n === 4 ? 5 : 0,
-          audit_table: n === 4,
-          audit_trigger_count: n === 4 ? 1 : 0,
-          audit_insert: n === 4,
+          column_count: n >= 4 ? 5 : 0,
+          audit_table: n >= 4,
+          audit_trigger_count: n >= 4 ? 1 : 0,
+          audit_insert: n >= 4,
         },
         contracts,
       },
@@ -249,7 +251,8 @@ test("Holding command needs only node:http and never serves business data", asyn
   const { body } = await planStep("prepare-hold", init());
   assert.equal(body.traffic[0].revision, original);
   assert.equal(body.traffic[0].percent, 100);
-  const c = body.template.containers[0];
+  const c = holdingTemplate("grease-trap-prod-hold-dev025").containers[0];
+  assert.notEqual(c.args[2], body.template.containers[0].args[2]);
   assert.equal(c.env, undefined);
   assert.equal(body.template.vpcAccess, undefined);
   let server;
@@ -272,6 +275,18 @@ test("Holding command needs only node:http and never serves business data", asyn
   await once(server, "listening");
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
+    const page = await fetch(origin + "/cases/new", {
+      headers: { Accept: "text/html" },
+    });
+    assert.equal(page.status, 503);
+    assert.match(await page.text(), /系統更新中/);
+    const signal = await fetch(origin + "/api/service-status");
+    assert.equal(signal.headers.has("set-cookie"), false);
+    assert.equal((await signal.json()).state, "maintenance");
+    const api = await fetch(origin + "/api/auth/session", {
+      headers: { Accept: "application/json" },
+    });
+    assert.equal((await api.json()).code, "SERVICE_MAINTENANCE");
     for (const path of ["/healthz", "/maintenance-ready"]) {
       const r = await fetch(origin + path);
       assert.equal(r.status, 200);
@@ -486,6 +501,7 @@ test("Wrong inspect output or job cannot authorize mutation", async () => {
   for (const mutate of [
     (l) => (l.jsonPayload.migrations[0].expectedSha256 = "0".repeat(64)),
     (l) => l.jsonPayload.pendingMigrations.shift(),
+    (l) => l.jsonPayload.pendingMigrations.push("005_case_operations.sql"),
     (l) => (l.jsonPayload.readOnly = false),
     (l) => (l.jsonPayload.target.server_version = "180000"),
     (l) => (l.jsonPayload.contracts[0].public_execute = true),
@@ -560,4 +576,33 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
     apply(rollback, await run("restore", rollback));
     assert.deepEqual(await run("verify-original", rollback), prev);
   }
+  assert.throws(() => dev025Planner("a".repeat(40), "latest"));
+  const release = dev025Planner("a".repeat(40), "sha256:" + "b".repeat(64));
+  const prev = await release("verify-original", s);
+  apply(s, await release("prepare-hold", s));
+  await assert.rejects(release("bind", s));
+  apply(s, await release("drain", s, [], maintenanceGet));
+  await assert.rejects(release("inspect", s));
+  Object.assign(s.job, (await release("bind", s)).body);
+  await assert.rejects(release("bind", s));
+  const short = await inspect(s, 4, release);
+  await assert.rejects(release("migrate", s, short), /migration drift/);
+  const pre = await inspect(s, 4, release, 7);
+  await assert.rejects(release("stage", s, pre));
+  await release("migrate", s, pre);
+  s.executions[0].template.containers[0].args = ["migrate"];
+  await release("post-inspect", s);
+  const post = await inspect(s, 7, release, 7);
+  await assert.rejects(release("migrate", s, post));
+  apply(s, await release("stage", s, post));
+  apply(s, await release("promote", s, post, applicationGet));
+  assert.equal(
+    (await release("verify", s, post, applicationGet)).image.endsWith(
+      "b".repeat(64),
+    ),
+    true,
+  );
+  apply(s, await release("drain", s));
+  apply(s, await release("restore", s));
+  assert.deepEqual(await release("verify-original", s), prev);
 });

@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { resolve, sep, extname } from "node:path";
 import type { Pool } from "pg";
 import { AppProblem } from "../src/application/problem";
-import { routeCaseRequest } from "./cases/http";
+import { routeCaseOperation } from "./cases/operation";
 import {
   beginLogin,
   callbackPath,
@@ -97,6 +97,36 @@ export function createApp(
         throw httpError(400, "本機入口與啟動設定不符。");
       const path = url.pathname;
       const method = req.method ?? "";
+      if (path === "/api/service-status" && method === "GET") {
+        const notice = (
+          await pool.query(
+            "SELECT event_id,scope,starts_at,updated_at,expires_at FROM grease_trap_core.release_notice WHERE expires_at > CURRENT_TIMESTAMP",
+          )
+        ).rows[0];
+        const now = Date.now();
+        if (notice) {
+          res.setHeader("Retry-After", "15");
+          if (notice.starts_at.getTime() <= now)
+            return json(res, 503, { code: "STATUS_UNCONFIRMED" });
+          return json(res, 200, {
+            version: 1,
+            state: "scheduled",
+            scope: notice.scope,
+            eventId: notice.event_id,
+            startsAt: notice.starts_at,
+            updatedAt: notice.updated_at,
+            expiresAt: notice.expires_at,
+          });
+        }
+        return json(res, 200, {
+          version: 1,
+          state: "ready",
+          scope: "all",
+          eventId: "grease-serving",
+          updatedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + 90000).toISOString(),
+        });
+      }
       res.setHeader("X-Grease-Login-Mode", config.local?.mode ?? "integrated");
       if (
         !["GET", "HEAD"].includes(method) &&
@@ -233,23 +263,27 @@ export function createApp(
               "Set-Cookie",
               cookie(sessionCookie, token, localPersistentCookieSeconds),
             );
-          return routeCaseRequest({
-            client,
-            actor,
-            method,
-            pathname: path,
-            searchParams: url.searchParams,
-            body,
-            async requirePermission(operation) {
-              if (!actor.caseAccess)
-                throw httpError(403, "需要油脂截留器應用資格。");
-              if (operation !== "read")
-                await client.query(
-                  "SELECT set_config('grease.actor',$1,true),set_config('grease.source',$2,true),set_config('grease.issuer',$3,true)",
-                  [actor.id, actor.source, actor.issuer ?? ""],
-                );
+          return routeCaseOperation(
+            {
+              client,
+              actor,
+              method,
+              pathname: path,
+              searchParams: url.searchParams,
+              body,
+              async requirePermission(operation) {
+                if (!actor.caseAccess)
+                  throw httpError(403, "需要油脂截留器應用資格。");
+                if (operation !== "read")
+                  await client.query(
+                    "SELECT set_config('grease.actor',$1,true),set_config('grease.source',$2,true),set_config('grease.issuer',$3,true)",
+                    [actor.id, actor.source, actor.issuer ?? ""],
+                  );
+              },
             },
-          });
+            actor.source,
+            actor.issuer ?? "",
+          );
         });
         if (
           method === "GET" &&
@@ -263,6 +297,12 @@ export function createApp(
             return res.end();
           }
         }
+        const completed =
+          /^\/api\/cases\/operations\/([a-f0-9-]{36})\/cases(?:\/|$)/.exec(
+            path,
+          );
+        if (completed)
+          res.setHeader("X-Grease-Committed-Operation", completed[1]);
         return json(res, 200, value);
       }
       if (!["GET", "HEAD"].includes(method) || path.startsWith("/api/"))

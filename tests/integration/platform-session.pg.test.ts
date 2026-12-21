@@ -8,6 +8,7 @@ import { chromium } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../../server/app";
 import { migrations } from "../../server/migration-plan";
+import { changeReleaseNotice } from "../../scripts/dev025-release-notice";
 import {
   beginLogin,
   cookie,
@@ -61,6 +62,57 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       await foreground();
       await same;
       expect(calls.filter((x) => x === "/api/cases")).toHaveLength(2);
+      const status = await fetch(local.appOrigin + "/api/service-status");
+      expect(status.headers.has("set-cookie")).toBe(false);
+      expect(await status.json()).toMatchObject({
+        state: "ready",
+        scope: "all",
+        version: 1,
+      });
+      await p.route(
+        "**/api/auth/session",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "text/plain",
+            body: "系統維護中，請稍後再試。",
+          }),
+        { times: 1 },
+      );
+      await foreground();
+      await p.getByText(/系統更新中/).waitFor();
+      expect(await p.locator("#case-search").isVisible()).toBe(false);
+      await p.evaluate(() => window.dispatchEvent(new Event("online")));
+      await p.locator("#case-search").waitFor();
+      expect(await p.locator("#case-search").inputValue()).toBe("本機");
+      expect(new URL(p.url()).pathname).toBe("/cases");
+      const notice = {
+        action: "schedule",
+        revision: 0,
+        eventId: crypto.randomUUID(),
+        scope: "writes",
+        startsAt: new Date(Date.now() + 180000).toISOString(),
+        expiresAt: new Date(Date.now() + 600000).toISOString(),
+      } as const;
+      await changeReleaseNotice(pool, "A", notice);
+      await foreground();
+      await p.getByText(/預計暫停寫入/).waitFor();
+      expect(await p.locator("#case-search").inputValue()).toBe("本機");
+      await expect(
+        changeReleaseNotice(pool, "B", {
+          ...notice,
+          action: "cancel",
+          revision: 1,
+        }),
+      ).rejects.toThrow("NOTICE_CONFLICT");
+      await changeReleaseNotice(pool, "A", {
+        ...notice,
+        action: "cancel",
+        revision: 1,
+      });
+      await foreground();
+      await p.getByText(/預計暫停寫入/).waitFor({ state: "hidden" });
+      await p.locator("#case-search").waitFor();
       ready = false;
       await foreground();
       const retry = p.getByRole("button", { name: "連線未完成，重新連線" });
@@ -156,10 +208,42 @@ it.skipIf(!url)(
             body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
           });
         expect((await call("GET", "/api/auth/session")).status).toBe(200);
-        const created = await call("POST", "/api/cases", createInput);
+        const operation = "/api/cases/operations/" + crypto.randomUUID();
+        const cancelled = "/api/cases/operations/" + crypto.randomUUID();
+        expect(await (await call("GET", cancelled)).json()).toEqual({
+          outcome: "unknown",
+        });
+        expect(await (await call("POST", cancelled + "/close")).json()).toEqual(
+          { outcome: "closed" },
+        );
+        expect(
+          (await call("POST", cancelled + "/cases", createInput)).status,
+        ).toBe(409);
+        const attempts = await Promise.all([
+          call("POST", operation + "/cases", createInput),
+          call("POST", operation + "/cases", createInput),
+        ]);
+        expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
+        const created = attempts.find((r) => r.ok)!;
+        expect(created.headers.get("X-Grease-Committed-Operation")).toBe(
+          operation.split("/").at(-1),
+        );
+        const mismatch = await call("POST", operation + "/cases", {
+          ...createInput,
+          title: "其他內容",
+        });
+        expect(mismatch.status).toBe(409);
+        expect((await mismatch.json()).userMessage).toContain(
+          "與原操作內容不符",
+        );
         expect(created.status).toBe(200);
         const record = await created.json();
         const base = "/api/cases/" + record.case_group_id;
+        const receipt = { outcome: "committed", caseId: record.case_group_id };
+        expect(await (await call("GET", operation)).json()).toEqual(receipt);
+        expect(await (await call("POST", operation + "/close")).json()).toEqual(
+          receipt,
+        );
         const calculation = {
           caseId: record.case_group_id,
           revisionNo: 1,
@@ -244,6 +328,9 @@ it.skipIf(!url)(
         ];
         if (mode === "standalone") {
           const shared = await localPerson("grease-local:engineer");
+          expect(
+            await (await call("GET", operation, undefined, shared)).json(),
+          ).toEqual({ outcome: "unknown" });
           for (const path of reads)
             expect((await call("GET", path, undefined, shared)).status).toBe(
               200,
@@ -252,6 +339,9 @@ it.skipIf(!url)(
             "UPDATE grease_trap_core.local_people SET case_access=false WHERE id='grease-local:engineer'",
           );
           try {
+            expect(
+              (await call("GET", operation, undefined, shared)).status,
+            ).toBe(401);
             for (const path of reads)
               expect((await call("GET", path, undefined, shared)).status).toBe(
                 401,

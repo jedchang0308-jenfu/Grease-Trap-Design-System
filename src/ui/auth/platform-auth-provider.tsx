@@ -1,4 +1,5 @@
 import { fromPlatformLaunch, requestPlatformLogout } from "./platformLogout";
+import { OperationNotice } from "./operation-notice";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   bindPlatformActor,
@@ -19,10 +20,76 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   );
   const [standalone, setStandalone] = useState(false);
   const [actor, setActor] = useState<Actor | null>(null);
+  const [maintenance, setMaintenance] = useState(false);
+  const [schedule, setSchedule] = useState("");
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    let expiry: number | undefined;
+    async function read() {
+      pending?.abort();
+      if (document.hidden) return;
+      const request = new AbortController();
+      pending = request;
+      try {
+        const response = await fetch("/api/service-status", {
+          credentials: "omit",
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
+        });
+        const data = await response.json();
+        if (request.signal.aborted) return;
+        if (response.status === 503 && data.code === "SERVICE_MAINTENANCE") {
+          window.dispatchEvent(new Event(checkSessionEvent));
+          return;
+        }
+        if (
+          !response.ok ||
+          data.version !== 1 ||
+          !data.eventId ||
+          !(Date.parse(data.expiresAt) > Date.now())
+        )
+          return;
+        if (data.state === "ready" && data.scope === "all") setSchedule("");
+        if (
+          data.state === "scheduled" &&
+          ["all", "writes"].includes(data.scope) &&
+          Date.parse(data.startsAt) > Date.now() &&
+          Date.parse(data.startsAt) < Date.parse(data.expiresAt)
+        ) {
+          setSchedule(
+            (data.scope === "writes" ? "預計暫停寫入" : "預計更新系統") +
+              "（" +
+              new Date(data.startsAt).toLocaleString("zh-TW") +
+              "），請先儲存工作。",
+          );
+          window.clearTimeout(expiry);
+          expiry = window.setTimeout(
+            () => setSchedule(""),
+            Date.parse(data.startsAt) - Date.now(),
+          );
+        }
+      } catch {
+        /* The session check owns visibility and denial. */
+      }
+    }
+    void read();
+    const timer = window.setInterval(read, 60000);
+    document.addEventListener("visibilitychange", read);
+    window.addEventListener("online", read);
+    return () => {
+      pending?.abort();
+      window.clearInterval(timer);
+      window.clearTimeout(expiry);
+      document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("online", read);
+    };
+  }, []);
   useEffect(() => {
     let current: Actor | null | undefined;
     let pending: AbortController | undefined;
     let expiry: number | undefined;
+    let retry: number | undefined;
     const channel =
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("grease-session")
@@ -30,14 +97,35 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     async function check(refresh = true, silent = false) {
       if (pending || document.hidden) return;
       const request = new AbortController();
+      window.clearTimeout(retry);
       pending = request;
       if (!silent) setState("loading");
+      let delay = 15000;
+      let holding = false;
       try {
         const result = await fetch("/api/auth/session", {
           cache: "no-store",
+          headers: { Accept: "application/json" },
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
         });
-        if (!result.ok && result.status !== 401) throw new Error();
+        if (result.status === 503) {
+          const text = await result.text();
+          holding =
+            text.trim() === "系統維護中，請稍後再試。" ||
+            (result.headers
+              .get("content-type")
+              ?.startsWith("application/json") === true &&
+              JSON.parse(text)?.code === "SERVICE_MAINTENANCE");
+          const seconds = Number(result.headers.get("retry-after"));
+          if (seconds > 0 && Number.isSafeInteger(seconds))
+            delay = Math.min(seconds * 1000, 2147483647);
+          throw new Error();
+        }
+        if (
+          !result.ok &&
+          (result.status !== 401 || (await result.json()).code !== "HTTP_401")
+        )
+          throw new Error();
         const next: Actor | null =
           result.status === 401 ? null : (await result.json()).actor;
         if (
@@ -72,6 +160,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         current = next;
         bindPlatformActor(next?.id ?? "");
         setActor(next);
+        setMaintenance(false);
         setStandalone(standaloneLogin);
         setState(next ? "ready" : "login");
         window.clearTimeout(expiry);
@@ -82,12 +171,17 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           );
         if (same && refresh) window.dispatchEvent(new Event(refreshListEvent));
       } catch {
-        if (!request.signal.aborted) setState("error");
+        if (!request.signal.aborted) {
+          setMaintenance(holding);
+          setState("error");
+          retry = window.setTimeout(recheck, delay);
+        }
       } finally {
         if (pending === request) pending = undefined;
       }
     }
     function hide() {
+      window.clearTimeout(retry);
       pending?.abort();
       pending = undefined;
       setState("loading");
@@ -123,12 +217,14 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     const denied = () => void check(false);
     window.addEventListener(checkSessionEvent, denied);
     window.addEventListener("grease:retry", recheck);
+    window.addEventListener("online", recheck);
     let active = true;
     queueMicrotask(() => {
       if (active && current === undefined) recheck();
     });
     return () => {
       active = false;
+      window.clearTimeout(retry);
       window.clearTimeout(expiry);
       pending?.abort();
       channel?.close();
@@ -138,6 +234,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("pageshow", restore);
       window.removeEventListener(checkSessionEvent, denied);
       window.removeEventListener("grease:retry", recheck);
+      window.removeEventListener("online", recheck);
     };
   }, []);
   if (state === "login") {
@@ -153,14 +250,26 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   }
   return (
     <>
+      {schedule && state === "ready" && <aside role="status">{schedule}</aside>}
       {state === "loading" && <div role="status">確認登入狀態中…</div>}
       {state === "error" && (
-        <button onClick={() => window.dispatchEvent(new Event("grease:retry"))}>
-          連線未完成，重新連線
-        </button>
+        <section role="status">
+          <p>
+            {maintenance
+              ? "系統更新中，恢復後會自動確認原登入。"
+              : "暫時無法確認登入狀態，正在重新連線。"}
+          </p>
+          <p>請保留此頁面，已送出的案件請勿重複送出。</p>
+          <button
+            onClick={() => window.dispatchEvent(new Event("grease:retry"))}
+          >
+            連線未完成，重新連線
+          </button>
+        </section>
       )}
       {actor && (
         <div key={actor.id} hidden={state !== "ready"}>
+          {actor.caseAccess && <OperationNotice actor={actor.id} />}
           {actor.caseAccess ? (
             children
           ) : (

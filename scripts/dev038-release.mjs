@@ -38,11 +38,30 @@ const legacyCode = `require("node:http").createServer((req,res)=>{
  res.writeHead(503,{"Cache-Control":"no-store","Retry-After":"60","Content-Type":"text/plain; charset=utf-8"});
  res.end("系統維護中，請稍後再試。")
 }).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
-const noDbCode = legacyCode.replace(
+const originalHoldingCode = legacyCode.replace(
   'req.url==="/healthz"',
   '(req.url==="/healthz"||req.url==="/maintenance-ready")&&req.method==="GET"',
 );
-function holdingTemplate(revision = hold) {
+// The old public checks request */*; retain their exact text response.
+const noDbCode = `require("node:http").createServer((req,res)=>{
+ if((req.url==="/healthz"||req.url==="/maintenance-ready")&&req.method==="GET"){res.writeHead(200);return res.end("holding")}
+ const path=req.url.split("?",1)[0];
+ const status=path==="/api/service-status";
+ const api=status||(path.startsWith("/api/")&&(/application\\/json/.test(req.headers.accept||"")||req.headers["x-grease-actor"]));
+ const page=!path.startsWith("/api/")&&req.method==="GET"&&(req.headers.accept||"").includes("text/html");
+ res.writeHead(503,{"Cache-Control":"no-store","Retry-After":"60","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","Content-Type":(api?"application/json":page?"text/html":"text/plain")+"; charset=utf-8"});
+ if(api)return res.end(JSON.stringify({code:"SERVICE_MAINTENANCE",retryAfterSeconds:60,...(status?{version:1,state:"maintenance",scope:"all",eventId:"grease-holding",updatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+90000).toISOString()}:{})}));
+ if(page)return res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>油脂截留器計算系統更新中</title><main style="max-width:28rem;margin:12vh auto;padding:2rem;font:1rem/1.7 system-ui;color:#154347"><strong>油脂截留器計算系統</strong><h1>系統更新中</h1><p>請保留編輯中的分頁，已送出的案件請勿重複送出。</p><p role="status">每分鐘自動檢查一次，恢復後將返回案件頁面。</p><button type="button">立即檢查</button></main><script>const b=document.querySelector("button");async function check(){if(b.disabled||document.hidden)return;b.disabled=true;try{const r=await fetch("/api/service-status",{credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});const d=await r.json();if(r.ok&&d.version===1&&d.eventId&&d.scope==="all"&&d.state==="ready"&&Date.parse(d.updatedAt)<=Date.now()&&Date.parse(d.expiresAt)>Date.now())location.replace(location.pathname.startsWith("/cases/")?location.pathname:"/cases")}catch{}finally{b.disabled=false}}b.onclick=check;setInterval(check,60000);document.addEventListener("visibilitychange",check)</script></html>');
+ res.end("系統維護中，請稍後再試。")
+}).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
+// Do not change the command of a revision already bound to a historical plan.
+export function holdingTemplate(revision = hold) {
+  const previous = [
+    hold,
+    site + "-hold-eeac6c07",
+    site + "-hold-d6e31048-r2",
+    site + "-hold-4c3f9ab3-r2",
+  ];
   return {
     revision,
     serviceAccount: account("runtime"),
@@ -57,7 +76,11 @@ function holdingTemplate(revision = hold) {
         args: [
           "--input-type=commonjs",
           "-e",
-          revision === failedHold ? legacyCode : noDbCode,
+          revision === failedHold
+            ? legacyCode
+            : previous.includes(revision)
+              ? originalHoldingCode
+              : noDbCode,
         ],
         ports: [{ name: "http1", containerPort: 8080 }],
         resources: { limits: { cpu: "1", memory: "256Mi" }, cpuIdle: true },
@@ -337,7 +360,7 @@ export async function readInventory(get) {
   return { service, job, revisions, executions };
 }
 
-function checkJob(job, legacy = false) {
+function checkJob(job, legacy = false, expectedImage = image) {
   const t = job.template.template,
     c = t.containers[0];
   assert(
@@ -354,13 +377,18 @@ function checkJob(job, legacy = false) {
     "job scope",
   );
   assert(
-    c.image === (legacy ? legacyJob : image) &&
+    c.image === (legacy ? legacyJob : expectedImage) &&
       (legacy || c.name === "migrator") &&
       isDeepStrictEqual(c.args, [legacy ? "migrate" : "inspect"]),
     "job binding",
   );
 }
-function checkExecution(snapshot, action, holdId = hold) {
+function checkExecution(
+  snapshot,
+  action,
+  holdId = hold,
+  expectedImage = image,
+) {
   const { job, executions } = snapshot;
   const latest = job.latestCreatedExecution;
   const run = executions.find(
@@ -387,7 +415,7 @@ function checkExecution(snapshot, action, holdId = hold) {
   assert(
     run.template.containers.length === 1 &&
       c.name === "migrator" &&
-      c.image === image &&
+      c.image === expectedImage &&
       !c.command?.length &&
       isDeepStrictEqual(c.args, [action]) &&
       isDeepStrictEqual(c.env, job.template.template.containers[0].env),
@@ -395,8 +423,14 @@ function checkExecution(snapshot, action, holdId = hold) {
   );
   return latest.name;
 }
-async function requireInspect(snapshot, logs, applied, holdId = hold) {
-  const execution = checkExecution(snapshot, "inspect", holdId);
+async function requireInspect(
+  snapshot,
+  logs,
+  applied,
+  holdId = hold,
+  jobImage = image,
+) {
+  const execution = checkExecution(snapshot, "inspect", holdId, jobImage);
   const matching = logs.filter(
     (l) =>
       l.resource?.type === "cloud_run_job" &&
@@ -421,14 +455,18 @@ async function requireInspect(snapshot, logs, applied, holdId = hold) {
       Math.floor(Number(v.target.server_version) / 10000) === 17,
     "inspect target",
   );
-  const plan = await migrationPlan([]);
+  // The immutable historical Job predates 005. Never mix the two ledgers.
+  const count = jobImage === image ? 4 : 7;
+  const source = await migrationPlan([]);
+  const plan = count === 4 ? source.slice(0, 4) : source;
+  assert.equal(plan[3]?.name, "004_local_persistent_sessions.sql");
   const expect = plan.map(({ name, expectedSha256 }, i) => ({
     name,
     expectedSha256,
     disposition: i < applied ? "APPLIED_MATCH" : "PENDING",
   }));
   assert(
-    plan.length === 4 &&
+    plan.length === count &&
       isDeepStrictEqual(v.migrations, expect) &&
       isDeepStrictEqual(
         v.pendingMigrations,
@@ -436,7 +474,7 @@ async function requireInspect(snapshot, logs, applied, holdId = hold) {
       ),
     "inspect migration drift",
   );
-  const complete = applied === 4;
+  const complete = applied >= 4;
   assert(
     isDeepStrictEqual(v.schema, {
       column_count: complete ? 5 : 0,
@@ -517,7 +555,7 @@ export const planLoginStep = program({
   image:
     repo + "301fe318ce3214be32667e729ad2262b50784efda927f3576489402be9cda591",
 });
-export const planDev022Step = program({
+const dev022 = {
   old: site + "-app-d6e31048",
   hold: site + "-hold-4c3f9ab3-r2",
   candidate: site + "-app-4c3f9ab3",
@@ -525,7 +563,53 @@ export const planDev022Step = program({
     repo + "301fe318ce3214be32667e729ad2262b50784efda927f3576489402be9cda591",
   image:
     repo + "4dc72c70567c11eff5115ee96d205b123686fdd438db2622c49054f05df7cc17",
-});
+};
+export const planDev022Step = program(dev022);
+
+// Caller verifies the merged source and its linux/amd64 manifest in the
+// owner build receipt. The planner never resolves mutable tags.
+export function dev025Planner(commit, digest) {
+  assert(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit), "source");
+  assert(
+    typeof digest === "string" && /^sha256:[0-9a-f]{64}$/.test(digest),
+    "digest",
+  );
+  const target = repo + digest.slice(7);
+  assert(
+    ![
+      image,
+      legacyJob,
+      dev022.image,
+      dev022.activeImage,
+      follow.image,
+      activeImage,
+    ].includes(target),
+    "historical image",
+  );
+  const profile = {
+    old: dev022.candidate,
+    activeImage: dev022.image,
+    hold: site + "-hold-" + commit.slice(0, 12),
+    candidate: site + "-app-" + commit.slice(0, 12),
+    image: target,
+    jobImage: target,
+  };
+  return async (step, snapshot, logs = [], publicGet) => {
+    assert(
+      [...programSteps, "bind", "migrate", "post-inspect"].includes(step),
+      "unknown step",
+    );
+    const before = ["prepare-hold", "bind", "cancel-hold"].includes(step);
+    const recovery = ["restore", "verify-original", "drain"].includes(step);
+    const current = snapshot.job.template.template.containers[0].image;
+    checkJob(
+      snapshot.job,
+      false,
+      before || (recovery && current === image) ? image : target,
+    );
+    return plan(profile, step, snapshot, logs, publicGet);
+  };
+}
 
 async function plan(profile, step, snapshot, logs, publicGet) {
   const { old, hold, candidate, activeImage, image } = profile;
@@ -619,7 +703,13 @@ async function plan(profile, step, snapshot, logs, publicGet) {
       "candidate traffic",
     );
     if (profile === initial) checkJob(job);
-    await requireInspect(snapshot, logs, 4, hold);
+    await requireInspect(
+      snapshot,
+      logs,
+      profile.jobImage ? 7 : 4,
+      hold,
+      profile.jobImage,
+    );
     await publicChecks(
       publicGet,
       step === "verify" ? origin : tagged("candidate"),
@@ -674,15 +764,28 @@ async function plan(profile, step, snapshot, logs, publicGet) {
   if (profile === initial) checkJob(job);
   if (step === "stage") {
     assert(!all.has(candidate), "candidate exists");
-    await requireInspect(snapshot, logs, 4, hold);
+    await requireInspect(
+      snapshot,
+      logs,
+      profile.jobImage ? 7 : 4,
+      hold,
+      profile.jobImage,
+    );
     return patch(tag(hold, "candidate"), appTemplate(original, profile));
   }
   if (step === "post-inspect") {
-    checkExecution(snapshot, "migrate");
+    checkExecution(snapshot, "migrate", hold, profile.jobImage);
     step = "inspect";
   }
   assert(step === "inspect" || step === "migrate", "unknown action");
-  if (step === "migrate") await requireInspect(snapshot, logs, 2);
+  if (step === "migrate")
+    await requireInspect(
+      snapshot,
+      logs,
+      profile.jobImage ? 4 : 2,
+      hold,
+      profile.jobImage,
+    );
   return {
     method: "POST",
     resource: jobName + ":run",
