@@ -1,0 +1,41 @@
+import { expect, it } from "vitest";
+import {
+  holdWrites,
+  pendingHold,
+  platformRequest,
+  readyForWrites,
+  resumeWrites,
+} from "../../src/infrastructure/data/platform-api";
+
+it("keeps a newer maintenance interval closed despite delayed identity and readiness replies", async () => {
+  const now = Date.now();
+  const ready = {
+    version: 1,
+    scope: "all",
+    state: "ready",
+    eventId: "app",
+    updatedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + 90000).toISOString(),
+  };
+  holdWrites();
+  const old = pendingHold();
+  holdWrites();
+  resumeWrites(old);
+  expect(pendingHold()).toBeGreaterThan(old);
+  for (const patch of [
+    { eventId: "" },
+    { scope: "writes" },
+    { state: "scheduled" },
+    { version: 2 },
+    { updatedAt: ready.expiresAt },
+  ])
+    expect(readyForWrites(200, { ...ready, ...patch }, now)).toBe(false);
+  expect(readyForWrites(404, ready, now)).toBe(false);
+  expect(readyForWrites(200, ready, now + 120000)).toBe(false);
+  await expect(
+    platformRequest("/api/cases", { method: "POST" }),
+  ).rejects.toMatchObject({ details: { code: "SERVICE_MAINTENANCE" } });
+  expect(readyForWrites(200, ready, now)).toBe(true);
+  resumeWrites(pendingHold());
+  expect(pendingHold()).toBe(0);
+});

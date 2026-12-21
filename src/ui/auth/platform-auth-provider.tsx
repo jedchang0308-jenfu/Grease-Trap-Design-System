@@ -3,6 +3,10 @@ import { OperationNotice } from "./operation-notice";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   bindPlatformActor,
+  holdWrites,
+  pendingHold,
+  readyForWrites,
+  resumeWrites,
   checkSessionEvent,
   refreshListEvent,
 } from "@/infrastructure/data/platform-api";
@@ -40,6 +44,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         const data = await response.json();
         if (request.signal.aborted) return;
         if (response.status === 503 && data.code === "SERVICE_MAINTENANCE") {
+          holdWrites();
           window.dispatchEvent(new Event(checkSessionEvent));
           return;
         }
@@ -103,6 +108,27 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       let delay = 15000;
       let holding = false;
       try {
+        const generation = pendingHold();
+        let ready = false;
+        if (generation) {
+          try {
+            const status = await fetch("/api/service-status", {
+              credentials: "omit",
+              cache: "no-store",
+              redirect: "error",
+              signal: AbortSignal.any([
+                request.signal,
+                AbortSignal.timeout(8000),
+              ]),
+            });
+            ready =
+              status.headers.get("content-type")?.split(";")[0] ===
+                "application/json" &&
+              readyForWrites(status.status, await status.json());
+          } catch {
+            /* Still check for authoritative revocation. */
+          }
+        }
         const result = await fetch("/api/auth/session", {
           cache: "no-store",
           headers: { Accept: "application/json" },
@@ -117,6 +143,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
               ?.startsWith("application/json") === true &&
               JSON.parse(text)?.code === "SERVICE_MAINTENANCE");
           const seconds = Number(result.headers.get("retry-after"));
+          if (holding && !request.signal.aborted) holdWrites();
           if (seconds > 0 && Number.isSafeInteger(seconds))
             delay = Math.min(seconds * 1000, 2147483647);
           throw new Error();
@@ -150,6 +177,18 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           );
           return;
         }
+        if (next && ready) resumeWrites(generation);
+        if (next && pendingHold()) {
+          if (
+            current &&
+            (current.id !== next.id || current.caseAccess !== next.caseAccess)
+          ) {
+            current = null;
+            bindPlatformActor("");
+            setActor(null);
+          }
+          throw new Error("STATUS_NOT_READY");
+        }
         const same =
           current &&
           next &&
@@ -172,7 +211,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         if (same && refresh) window.dispatchEvent(new Event(refreshListEvent));
       } catch {
         if (!request.signal.aborted) {
-          setMaintenance(holding);
+          setMaintenance(holding || !!pendingHold());
           setState("error");
           retry = window.setTimeout(recheck, delay);
         }
@@ -214,7 +253,10 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
               void check(false, true);
           }, 15000)
         : undefined;
-    const denied = () => void check(false);
+    const denied = () => {
+      if (pendingHold()) hide();
+      void check(false);
+    };
     window.addEventListener(checkSessionEvent, denied);
     window.addEventListener("grease:retry", recheck);
     window.addEventListener("online", recheck);
