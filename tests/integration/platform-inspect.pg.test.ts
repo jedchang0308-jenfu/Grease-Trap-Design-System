@@ -79,6 +79,7 @@ it.skipIf(!url)(
         expect(before.pendingMigrations).toEqual([
           "003_session_scope_audit.sql",
           "004_local_persistent_sessions.sql",
+          "005_case_operations.sql",
         ]);
         expect(
           (
@@ -95,8 +96,15 @@ it.skipIf(!url)(
         await apply("003_session_scope_audit.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
-        ).toEqual(["004_local_persistent_sessions.sql"]);
+        ).toEqual([
+          "004_local_persistent_sessions.sql",
+          "005_case_operations.sql",
+        ]);
         await apply("004_local_persistent_sessions.sql");
+        expect(
+          (await inspectReleaseDatabase(client)).pendingMigrations,
+        ).toEqual(["005_case_operations.sql"]);
+        await apply("005_case_operations.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
         ).toEqual([]);

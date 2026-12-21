@@ -180,10 +180,31 @@ it.skipIf(!url)(
             body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
           });
         expect((await call("GET", "/api/auth/session")).status).toBe(200);
-        const created = await call("POST", "/api/cases", createInput);
+        const operation = "/api/cases/operations/" + crypto.randomUUID();
+        const cancelled = "/api/cases/operations/" + crypto.randomUUID();
+        expect(await (await call("GET", cancelled)).json()).toEqual({
+          outcome: "unknown",
+        });
+        expect(await (await call("POST", cancelled + "/close")).json()).toEqual(
+          { outcome: "closed" },
+        );
+        expect(
+          (await call("POST", cancelled + "/cases", createInput)).status,
+        ).toBe(409);
+        const attempts = await Promise.all([
+          call("POST", operation + "/cases", createInput),
+          call("POST", operation + "/cases", createInput),
+        ]);
+        expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
+        const created = attempts.find((r) => r.ok)!;
         expect(created.status).toBe(200);
         const record = await created.json();
         const base = "/api/cases/" + record.case_group_id;
+        const receipt = { outcome: "committed", caseId: record.case_group_id };
+        expect(await (await call("GET", operation)).json()).toEqual(receipt);
+        expect(await (await call("POST", operation + "/close")).json()).toEqual(
+          receipt,
+        );
         const calculation = {
           caseId: record.case_group_id,
           revisionNo: 1,
@@ -268,6 +289,9 @@ it.skipIf(!url)(
         ];
         if (mode === "standalone") {
           const shared = await localPerson("grease-local:engineer");
+          expect(
+            await (await call("GET", operation, undefined, shared)).json(),
+          ).toEqual({ outcome: "unknown" });
           for (const path of reads)
             expect((await call("GET", path, undefined, shared)).status).toBe(
               200,
@@ -276,6 +300,9 @@ it.skipIf(!url)(
             "UPDATE grease_trap_core.local_people SET case_access=false WHERE id='grease-local:engineer'",
           );
           try {
+            expect(
+              (await call("GET", operation, undefined, shared)).status,
+            ).toBe(401);
             for (const path of reads)
               expect((await call("GET", path, undefined, shared)).status).toBe(
                 401,

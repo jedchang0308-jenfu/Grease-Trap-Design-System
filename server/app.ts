@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { resolve, sep, extname } from "node:path";
 import type { Pool } from "pg";
 import { AppProblem } from "../src/application/problem";
-import { routeCaseRequest } from "./cases/http";
+import { routeCaseOperation } from "./cases/operation";
 import {
   beginLogin,
   callbackPath,
@@ -244,23 +244,27 @@ export function createApp(
               "Set-Cookie",
               cookie(sessionCookie, token, localPersistentCookieSeconds),
             );
-          return routeCaseRequest({
-            client,
-            actor,
-            method,
-            pathname: path,
-            searchParams: url.searchParams,
-            body,
-            async requirePermission(operation) {
-              if (!actor.caseAccess)
-                throw httpError(403, "需要油脂截留器應用資格。");
-              if (operation !== "read")
-                await client.query(
-                  "SELECT set_config('grease.actor',$1,true),set_config('grease.source',$2,true),set_config('grease.issuer',$3,true)",
-                  [actor.id, actor.source, actor.issuer ?? ""],
-                );
+          return routeCaseOperation(
+            {
+              client,
+              actor,
+              method,
+              pathname: path,
+              searchParams: url.searchParams,
+              body,
+              async requirePermission(operation) {
+                if (!actor.caseAccess)
+                  throw httpError(403, "需要油脂截留器應用資格。");
+                if (operation !== "read")
+                  await client.query(
+                    "SELECT set_config('grease.actor',$1,true),set_config('grease.source',$2,true),set_config('grease.issuer',$3,true)",
+                    [actor.id, actor.source, actor.issuer ?? ""],
+                  );
+              },
             },
-          });
+            actor.source,
+            actor.issuer ?? "",
+          );
         });
         if (
           method === "GET" &&

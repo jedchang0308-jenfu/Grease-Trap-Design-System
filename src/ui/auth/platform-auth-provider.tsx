@@ -1,4 +1,5 @@
 import { fromPlatformLaunch, requestPlatformLogout } from "./platformLogout";
+import { OperationNotice } from "./operation-notice";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   bindPlatformActor,
@@ -203,6 +204,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       )}
       {actor && (
         <div key={actor.id} hidden={state !== "ready"}>
+          {actor.caseAccess && <OperationNotice actor={actor.id} />}
           {actor.caseAccess ? (
             children
           ) : (

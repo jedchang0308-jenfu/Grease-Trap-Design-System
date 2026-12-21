@@ -13,18 +13,18 @@ it("resumes a legal core or local prefix including pre-persistence local install
       plan.filter((m) => m.disposition === "PENDING").map((m) => m.name),
     ).toEqual(entries.slice(i).map((m) => m.name));
   }
-  const legacy = [...entries.slice(0, 3), ...entries.slice(4)];
+  const legacy = [...entries.slice(0, 3), ...entries.slice(5)];
   const plan = await migrationPlan(legacy, true);
   expect(
     plan.filter((m) => m.disposition === "PENDING").map((m) => m.name),
-  ).toEqual(["004_local_persistent_sessions.sql"]);
+  ).toEqual(["004_local_persistent_sessions.sql", "005_case_operations.sql"]);
   await expect(migrationPlan(legacy)).rejects.toThrow("PREFIX_INVALID");
   for (const bad of [
     [entries[1], entries[0]],
     [entries[0], entries[2]],
     [entries[0], entries[0]],
     [entries[0], { ...entries[1], name: "999_unknown.sql" }],
-    [...entries.slice(0, 4), entries[5]],
+    [...entries.slice(0, 4), entries[6]],
     [entries[0], entries[4]],
   ]) {
     await expect(migrationPlan(bad, true)).rejects.toThrow("PREFIX_INVALID");
