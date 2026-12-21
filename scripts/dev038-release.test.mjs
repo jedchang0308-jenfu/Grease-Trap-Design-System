@@ -6,6 +6,7 @@ import { once } from "node:events";
 import {
   planStep,
   planFollowStep,
+  planLoginStep,
   readInventory,
   serviceName,
   jobName,
@@ -541,18 +542,21 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   const logs = await inspect(s, 4);
   apply(s, await planStep("stage", s, logs));
   apply(s, await planStep("promote", s, logs, applicationGet));
-  const prev = await planFollowStep("verify-original", s);
-  for (const step of ["bind", "migrate", "replace-hold", "post-inspect"])
-    await assert.rejects(planFollowStep(step, s), /program only/);
-  apply(s, await planFollowStep("prepare-hold", s));
-  apply(s, await planFollowStep("drain", s, [], maintenanceGet));
-  await assert.rejects(planFollowStep("stage", s, []));
-  const next = await inspect(s, 4, planFollowStep);
-  apply(s, await planFollowStep("stage", s, next));
-  apply(s, await planFollowStep("promote", s, next, applicationGet));
-  const current = await planFollowStep("verify", s, next, applicationGet);
-  assert.notEqual(current.image, prev.image);
-  apply(s, await planFollowStep("drain", s));
-  apply(s, await planFollowStep("restore", s));
-  assert.deepEqual(await planFollowStep("verify-original", s), prev);
+  for (const run of [planFollowStep, planLoginStep]) {
+    const prev = await run("verify-original", s);
+    for (const step of ["bind", "migrate", "replace-hold", "post-inspect"])
+      await assert.rejects(run(step, s), /program only/);
+    apply(s, await run("prepare-hold", s));
+    apply(s, await run("drain", s, [], maintenanceGet));
+    await assert.rejects(run("stage", s, []));
+    const next = await inspect(s, 4, run);
+    apply(s, await run("stage", s, next));
+    apply(s, await run("promote", s, next, applicationGet));
+    const current = await run("verify", s, next, applicationGet);
+    assert.notEqual(current.image, prev.image);
+    const rollback = structuredClone(s);
+    apply(rollback, await run("drain", rollback));
+    apply(rollback, await run("restore", rollback));
+    assert.deepEqual(await run("verify-original", rollback), prev);
+  }
 });
