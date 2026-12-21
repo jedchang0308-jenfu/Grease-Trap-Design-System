@@ -444,7 +444,10 @@ async function requireInspect(snapshot, logs, applied, holdId = hold) {
       Math.floor(Number(v.target.server_version) / 10000) === 17,
     "inspect target",
   );
-  const plan = await migrationPlan([]);
+  // Only the immutable 65433a78 image above is eligible for this historical
+  // plan. Its inspection output predates 005. Never accept a later ledger.
+  const plan = (await migrationPlan([])).slice(0, 4);
+  assert.equal(plan[3]?.name, "004_local_persistent_sessions.sql");
   const expect = plan.map(({ name, expectedSha256 }, i) => ({
     name,
     expectedSha256,

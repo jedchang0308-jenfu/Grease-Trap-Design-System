@@ -183,7 +183,7 @@ async function inspect(s, n, planner = planStep) {
     completionTime: result.completionTime,
     completionStatus: "EXECUTION_SUCCEEDED",
   };
-  const plan = await migrationPlan([]);
+  const plan = (await migrationPlan([])).slice(0, 4);
   const contracts = [
     ["orgmaster_contract", "read_grease_trap_grant_v1", "text, text"],
     ["platform_contract", "read_grease_trap_principal_auth_state_v1", "text"],
@@ -500,6 +500,7 @@ test("Wrong inspect output or job cannot authorize mutation", async () => {
   for (const mutate of [
     (l) => (l.jsonPayload.migrations[0].expectedSha256 = "0".repeat(64)),
     (l) => l.jsonPayload.pendingMigrations.shift(),
+    (l) => l.jsonPayload.pendingMigrations.push("005_case_operations.sql"),
     (l) => (l.jsonPayload.readOnly = false),
     (l) => (l.jsonPayload.target.server_version = "180000"),
     (l) => (l.jsonPayload.contracts[0].public_execute = true),
