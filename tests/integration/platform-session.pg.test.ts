@@ -100,7 +100,7 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
 );
 
 it.skipIf(!url)(
-  "enforces full exact-App administrator access for every case command in both modes",
+  "enforces full case access and revocation for local, App and inherited platform administrators",
   async () => {
     const localConfig: SsoConfig = { ...config, local: { mode: "standalone" } };
     const localApp = createApp(pool, localConfig, "dist-platform");
@@ -129,13 +129,15 @@ it.skipIf(!url)(
       mode: "DUAL_COMPARISON",
     };
     try {
-      for (const mode of ["standalone", "integrated"] as const) {
+      for (const mode of ["standalone", "integrated", "platform"] as const) {
+        const principal = mode === "platform" ? "platform-admin" : "app-admin";
+        const prefix = mode === "platform" ? "S" : "M";
         const origin =
           mode === "standalone" ? localConfig.appOrigin : config.appOrigin;
         const adminCookie =
           mode === "standalone"
             ? await localPerson("grease-local:admin")
-            : (await login("M".repeat(43))).cookie!;
+            : (await login(prefix.repeat(43))).cookie!;
         expect(adminCookie).toBeTruthy();
         const call = (
           method: string,
@@ -273,8 +275,10 @@ it.skipIf(!url)(
               mode === "standalone" ? 403 : 401,
             );
         if (mode === "integrated")
-          for (const prefix of ["N", "O", "S"])
-            expect((await login(prefix.repeat(43))).cookie).toBeUndefined();
+          for (const deniedPrefix of ["N", "O"])
+            expect(
+              (await login(deniedPrefix.repeat(43))).cookie,
+            ).toBeUndefined();
         const latest = await (await call("GET", base)).json();
         expect(
           (await call("DELETE", base, { expectedVersion: 1 })).status,
@@ -297,17 +301,19 @@ it.skipIf(!url)(
           try {
             await db.query("BEGIN");
             await db.query(
-              "SELECT grease_trap_contract.invalidate_principal_sessions_v1('app-admin')",
+              "SELECT grease_trap_contract.invalidate_principal_sessions_v1($1)",
+              [principal],
             );
             await db.query(
-              "UPDATE orgmaster_contract.fixture_grants SET assignment_role='retired' WHERE principal_id='app-admin'",
+              "UPDATE orgmaster_contract.fixture_grants SET assignment_role='retired' WHERE principal_id=$1",
+              [principal],
             );
             await db.query("COMMIT");
           } finally {
             await db.query("ROLLBACK");
             db.release();
           }
-          expect((await login("M".repeat(42) + "R")).cookie).toBeUndefined();
+          expect((await login(prefix.repeat(42) + "R")).cookie).toBeUndefined();
         }
         expect((await call("POST", "/api/cases", createInput)).status).toBe(
           401,
@@ -318,7 +324,7 @@ it.skipIf(!url)(
         "UPDATE grease_trap_core.local_people SET administrator_application_id='grease-trap' WHERE id='grease-local:admin'",
       );
       await pool.query(
-        "UPDATE orgmaster_contract.fixture_grants SET assignment_role='application_system_admin' WHERE principal_id='app-admin'",
+        "UPDATE orgmaster_contract.fixture_grants SET assignment_role=CASE WHEN principal_id='app-admin' THEN 'application_system_admin' ELSE 'platform_super_admin' END WHERE principal_id IN ('app-admin','platform-admin')",
       );
       await new Promise<void>((ok) => localApp.close(() => ok()));
     }
@@ -675,7 +681,12 @@ beforeAll(async () => {
     CREATE TABLE orgmaster_contract.fixture_grants(principal_id text PRIMARY KEY,employee_id text,assignment_version bigint,valid_until timestamptz,application_id text DEFAULT 'grease-trap',assignment_role text DEFAULT 'user');
     INSERT INTO orgmaster_contract.fixture_grants(principal_id,employee_id,assignment_version) VALUES ('alice','alice',4),('bob','bob',4);
     INSERT INTO orgmaster_contract.fixture_grants VALUES ('app-admin','app-admin',4,null,'grease-trap','application_system_admin'),('other-admin','other-admin',4,null,'orgmaster','application_system_admin'),('platform-admin','platform-admin',4,null,'platform','platform_super_admin');
-    CREATE FUNCTION orgmaster_contract.read_grease_trap_grant_v1(p text,e text) RETURNS TABLE(principal_id text,employee_id text,assignment_version bigint,valid_until timestamptz) LANGUAGE SQL AS $$SELECT principal_id,employee_id,assignment_version,valid_until FROM orgmaster_contract.fixture_grants WHERE principal_id=p AND employee_id=e AND application_id='grease-trap' AND assignment_role IN('user','application_system_admin')$$;
+    CREATE FUNCTION orgmaster_contract.read_grease_trap_grant_v1(p text,e text) RETURNS TABLE(principal_id text,employee_id text,assignment_version bigint,valid_until timestamptz) LANGUAGE SQL AS $$
+      SELECT principal_id,employee_id,assignment_version,valid_until
+      FROM orgmaster_contract.fixture_grants WHERE principal_id=p AND employee_id=e AND (
+        (application_id='grease-trap' AND assignment_role IN ('user','application_system_admin'))
+        OR (application_id='platform' AND assignment_role='platform_super_admin')
+      )$$;
   `);
   for (const f of migrations)
     await pool.query(await readFile("db/migrations/" + f, "utf8"));
