@@ -2,6 +2,7 @@ import { connectDatabase } from "./db";
 import { applyMigrations } from "./migrate";
 import { createApp } from "./app";
 import { inspectRelease } from "./inspect";
+import { noticeJob } from "./notice-job";
 function required(key: string) {
   const value = process.env[key];
   if (!value) throw new Error("Missing " + key);
@@ -43,7 +44,14 @@ async function serve() {
 if (process.argv.length === 2) await serve();
 else if (process.argv.length === 3 && process.argv[2] === "migrate")
   await applyMigrations();
-else if (process.argv.length === 3 && process.argv[2] === "inspect") {
+else if (process.argv[2] === "notice") {
+  try {
+    console.log(JSON.stringify(await noticeJob(process.argv.slice(3))));
+  } catch {
+    console.error("GREASE_NOTICE_STOP_READ_BACK");
+    process.exitCode = 1;
+  }
+} else if (process.argv.length === 3 && process.argv[2] === "inspect") {
   try {
     await inspectRelease();
   } catch (error) {

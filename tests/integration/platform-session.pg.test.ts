@@ -8,7 +8,7 @@ import { chromium } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../../server/app";
 import { migrations } from "../../server/migration-plan";
-import { changeReleaseNotice } from "../../scripts/dev025-release-notice";
+import { changeReleaseNotice } from "../../server/release-notice";
 import {
   beginLogin,
   cookie,
