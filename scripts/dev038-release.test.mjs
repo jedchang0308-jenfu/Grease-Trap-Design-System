@@ -7,6 +7,7 @@ import {
   planStep,
   planFollowStep,
   planLoginStep,
+  planDev022Step,
   readInventory,
   serviceName,
   jobName,
@@ -542,7 +543,7 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   const logs = await inspect(s, 4);
   apply(s, await planStep("stage", s, logs));
   apply(s, await planStep("promote", s, logs, applicationGet));
-  for (const run of [planFollowStep, planLoginStep]) {
+  for (const run of [planFollowStep, planLoginStep, planDev022Step]) {
     const prev = await run("verify-original", s);
     for (const step of ["bind", "migrate", "replace-hold", "post-inspect"])
       await assert.rejects(run(step, s), /program only/);
