@@ -511,7 +511,7 @@ const program =
 export const planFollowStep = program(follow);
 export const planLoginStep = program({
   old: follow.candidate,
-  hold: site + "-hold-d6e31048",
+  hold: site + "-hold-d6e31048-r2",
   candidate: site + "-app-d6e31048",
   activeImage: follow.image,
   image:
