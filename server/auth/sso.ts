@@ -157,7 +157,7 @@ export function beginLogin(
     JSON.stringify({
       state,
       verifier,
-      returnTo: safeReturn(returnTo),
+      returnTo: returnTo === "/" ? "/cases" : safeReturn(returnTo),
       issued: now,
       issuer,
       clientId,

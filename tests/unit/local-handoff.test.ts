@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { validateHandoff, type SsoConfig } from "../../server/auth/sso";
+import {
+  beginLogin,
+  matchCallback,
+  validateHandoff,
+  type SsoConfig,
+} from "../../server/auth/sso";
 const now = Date.now();
 const config: SsoConfig = {
   appOrigin: "http://127.0.0.1:1070",
@@ -155,4 +160,18 @@ it("accepts only the exact local Google proof and preserves the established seco
     expect(() =>
       validateHandoff(config, { ...googleBase, googleProof: bad }),
     ).toThrow();
+});
+
+it.each([
+  ["/", "/cases"],
+  ["/rules", "/rules"],
+  ["//outside.invalid", "/"],
+])("preserves a safe destination for %s", (path, expected) => {
+  const start = beginLogin(config, path, now);
+  const raw = start.cookie.split(";")[0].split("=")[1];
+  const query = new URLSearchParams({
+    state: new URL(start.target).searchParams.get("state")!,
+    iss: config.platformOrigin + "/api/sso",
+  });
+  expect(matchCallback(config, raw, query, now)?.returnTo).toBe(expected);
 });
