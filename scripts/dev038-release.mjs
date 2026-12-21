@@ -215,22 +215,14 @@ function checkApp(r, expected) {
   );
 }
 function appTemplate(r, { candidate, image }) {
-  const {
-    scaling,
-    vpcAccess,
-    timeout,
-    serviceAccount,
-    maxInstanceRequestConcurrency,
-    containers,
-  } = r;
   return structuredClone({
     revision: candidate,
-    scaling,
-    vpcAccess,
-    timeout,
-    serviceAccount,
-    maxInstanceRequestConcurrency,
-    containers: [{ ...containers[0], image }],
+    scaling: r.scaling,
+    vpcAccess: r.vpcAccess,
+    timeout: r.timeout,
+    serviceAccount: r.serviceAccount,
+    maxInstanceRequestConcurrency: r.maxInstanceRequestConcurrency,
+    containers: [{ ...r.containers[0], image }],
   });
 }
 function inventory(
@@ -505,24 +497,26 @@ const follow = {
 export async function planStep(step, snapshot, logs = [], publicGet) {
   return plan(initial, step, snapshot, logs, publicGet);
 }
-export async function planFollowStep(step, snapshot, logs = [], publicGet) {
-  assert(
-    [
-      "verify-original",
-      "prepare-hold",
-      "cancel-hold",
-      "drain",
-      "inspect",
-      "stage",
-      "promote",
-      "verify",
-      "restore",
-    ].includes(step),
-    "program only",
+const programSteps =
+  "verify-original prepare-hold cancel-hold drain inspect stage promote verify restore".split(
+    " ",
   );
-  checkJob(snapshot.job);
-  return plan(follow, step, snapshot, logs, publicGet);
-}
+const program =
+  (profile) =>
+  async (step, snapshot, logs = [], publicGet) => {
+    assert(programSteps.includes(step), "program only");
+    checkJob(snapshot.job);
+    return plan(profile, step, snapshot, logs, publicGet);
+  };
+export const planFollowStep = program(follow);
+export const planLoginStep = program({
+  old: follow.candidate,
+  hold: site + "-hold-d6e31048",
+  candidate: site + "-app-d6e31048",
+  activeImage: follow.image,
+  image:
+    repo + "301fe318ce3214be32667e729ad2262b50784efda927f3576489402be9cda591",
+});
 async function plan(profile, step, snapshot, logs, publicGet) {
   const { old, hold, candidate, activeImage, image } = profile;
   const { service, job } = snapshot;
