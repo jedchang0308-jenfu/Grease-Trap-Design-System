@@ -276,7 +276,9 @@ it.skipIf(!url)(
             );
         if (mode === "integrated")
           for (const deniedPrefix of ["N", "O"])
-            expect((await login(deniedPrefix.repeat(43))).cookie).toBeUndefined();
+            expect(
+              (await login(deniedPrefix.repeat(43))).cookie,
+            ).toBeUndefined();
         const latest = await (await call("GET", base)).json();
         expect(
           (await call("DELETE", base, { expectedVersion: 1 })).status,
