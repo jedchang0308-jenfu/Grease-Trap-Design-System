@@ -102,12 +102,17 @@ try {
   await run("dismiss-notice-across-reload", async (p) => {
     const now = Date.now();
     const data = {
-      version: 1, state: "scheduled", scope: "all", eventId: "release-1",
+      version: 1,
+      state: "scheduled",
+      scope: "all",
+      eventId: "release-1",
       updatedAt: new Date(now).toISOString(),
       startsAt: new Date(now + 600000).toISOString(),
       expiresAt: new Date(now + 1800000).toISOString(),
     };
-    await p.route("**/api/service-status", (route) => route.fulfill({ json: data }));
+    await p.route("**/api/service-status", (route) =>
+      route.fulfill({ json: data }),
+    );
     await p.goto(base + "/cases/new");
     const close = p.getByRole("button", { name: "關閉維護預告" });
     await close.click();

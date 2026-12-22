@@ -429,8 +429,17 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       {schedule && state === "ready" && dismissed !== schedule.key && (
         <aside role="status">
           {schedule.message}
-          <button type="button" aria-label="關閉維護預告" title="關閉維護預告"
-            onClick={() => { rememberDismissal(schedule.key); setDismissed(schedule.key); }}>×</button>
+          <button
+            type="button"
+            aria-label="關閉維護預告"
+            title="關閉維護預告"
+            onClick={() => {
+              rememberDismissal(schedule.key);
+              setDismissed(schedule.key);
+            }}
+          >
+            ×
+          </button>
         </aside>
       )}
       {state === "loading" && <div role="status">確認登入狀態中…</div>}
@@ -491,10 +500,16 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
 
 const dismissalKey = "jenfu.grease.dismissedSchedule.v1";
 function dismissedSchedule() {
-  try { return window.localStorage.getItem(dismissalKey) ?? ""; }
-  catch { return ""; }
+  try {
+    return window.localStorage.getItem(dismissalKey) ?? "";
+  } catch {
+    return "";
+  }
 }
 function rememberDismissal(key: string) {
-  try { window.localStorage.setItem(dismissalKey, key); }
-  catch { /* Storage is optional. Keep the page-local dismissal. */ }
+  try {
+    window.localStorage.setItem(dismissalKey, key);
+  } catch {
+    /* Storage is optional. Keep the page-local dismissal. */
+  }
 }
