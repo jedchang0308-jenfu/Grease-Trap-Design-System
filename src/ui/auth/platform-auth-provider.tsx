@@ -46,7 +46,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   const [readOnly, setReadOnly] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
   const [schedule, setSchedule] = useState<{ key: string; message: string }>();
-  const [dismissed, setDismissed] = useState("");
+  const [dismissed, setDismissed] = useState(dismissedSchedule);
   useEffect(() => {
     let pending: AbortController | undefined;
     let expiry: number | undefined;
@@ -426,17 +426,19 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       {readOnly && state === "ready" && (
         <aside role="status">目前僅開放查詢，暫停儲存。請保留本頁。</aside>
       )}
-      {schedule && state === "ready" && (
+      {schedule && state === "ready" && dismissed !== schedule.key && (
         <aside role="status">
-          {dismissed !== schedule.key && schedule.message}
+          {schedule.message}
           <button
             type="button"
-            aria-expanded={dismissed !== schedule.key}
-            onClick={() =>
-              setDismissed(dismissed === schedule.key ? "" : schedule.key)
-            }
+            aria-label="關閉維護預告"
+            title="關閉維護預告"
+            onClick={() => {
+              rememberDismissal(schedule.key);
+              setDismissed(schedule.key);
+            }}
           >
-            {dismissed === schedule.key ? "展開預告" : "收起預告"}
+            ×
           </button>
         </aside>
       )}
@@ -494,4 +496,20 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       )}
     </>
   );
+}
+
+const dismissalKey = "jenfu.grease.dismissedSchedule.v1";
+function dismissedSchedule() {
+  try {
+    return window.localStorage.getItem(dismissalKey) ?? "";
+  } catch {
+    return "";
+  }
+}
+function rememberDismissal(key: string) {
+  try {
+    window.localStorage.setItem(dismissalKey, key);
+  } catch {
+    /* Storage is optional. Keep the page-local dismissal. */
+  }
 }

@@ -99,6 +99,32 @@ async function run(name, job) {
   }
 }
 try {
+  await run("dismiss-notice-across-reload", async (p) => {
+    const now = Date.now();
+    const data = {
+      version: 1,
+      state: "scheduled",
+      scope: "all",
+      eventId: "release-1",
+      updatedAt: new Date(now).toISOString(),
+      startsAt: new Date(now + 600000).toISOString(),
+      expiresAt: new Date(now + 1800000).toISOString(),
+    };
+    await p.route("**/api/service-status", (route) =>
+      route.fulfill({ json: data }),
+    );
+    await p.goto(base + "/cases/new");
+    const close = p.getByRole("button", { name: "關閉維護預告" });
+    await close.click();
+    assert.equal(await p.getByText(/預計更新系統/).count(), 0);
+    await p.reload();
+    await p.getByText("Tester A").first().waitFor();
+    assert.equal(await close.count(), 0);
+    assert.equal(await p.getByText(/預計更新系統/).count(), 0);
+    data.startsAt = new Date(now + 900000).toISOString();
+    await p.reload();
+    await close.waitFor();
+  });
   await run("switch-during-first-read", async (p, s) => {
     const pending = Promise.withResolvers(),
       release = Promise.withResolvers();
