@@ -99,7 +99,42 @@ async function run(name, job) {
   }
 }
 try {
-  for (const actor of ["A", "B", "C", "out", "offline"])
+  await run("switch-during-first-read", async (p, s) => {
+    const pending = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    await p.route(
+      "**/api/auth/session",
+      async (route) => {
+        pending.resolve();
+        await release.promise;
+        await route
+          .fulfill({
+            json: {
+              actor: { id: "A", displayName: "Tester A", caseAccess: true },
+            },
+          })
+          .catch(() => {});
+      },
+      { times: 1 },
+    );
+    await p.goto(base + "/cases/new");
+    await pending.promise;
+    s.actor = "B";
+    try {
+      await p.evaluate(() => {
+        const ch = new BroadcastChannel("grease-session");
+        ch.postMessage("B");
+        ch.close();
+      });
+      await p.getByText("Tester B").waitFor({ timeout: 2200 });
+    } finally {
+      release.resolve();
+    }
+    await p.waitForTimeout(50);
+    assert.equal(await p.getByText("Tester A").count(), 0);
+    assert.equal(s.starts, 0);
+  });
+  for (const actor of ["A", "B", "C", "out", "otherIssuer", "offline"])
     await run("recheck-" + actor, async (p, s) => {
       await p.goto(base + "/cases/new");
       const wizard = async () => {
@@ -134,8 +169,10 @@ try {
           .waitFor();
         assert.equal(await title.count(), 0);
       } else {
-        await p.getByText("Tester " + s.actor).waitFor();
-        if (actor === "B") {
+        await p
+          .getByText("Tester " + (s.actor === "otherIssuer" ? "A" : s.actor))
+          .waitFor();
+        if (actor === "B" || actor === "otherIssuer") {
           await wizard();
         }
         assert.equal(await title.inputValue(), s.actor === "A" ? "A-only" : "");
@@ -177,7 +214,10 @@ try {
           await p.getByText("下一步", { exact: true }).click();
           await p.getByText("填寫基本資料", { exact: true }).click();
         }
-        assert.equal(await title.inputValue(), target === "B" || target === "otherIssuer" ? "" : "A draft");
+        assert.equal(
+          await title.inputValue(),
+          target === "B" || target === "otherIssuer" ? "" : "A draft",
+        );
       }
       assert.equal(s.starts, 0);
     });

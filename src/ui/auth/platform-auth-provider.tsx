@@ -23,6 +23,17 @@ interface Actor {
   expiresAt: string | null;
 }
 
+// Keep the complete identity in memory. A principal ID alone can outlive
+// an employee link or a change of login source.
+function ownerKey(actor: Actor) {
+  return JSON.stringify([
+    actor.id,
+    actor.displayName,
+    actor.source,
+    actor.issuer,
+  ]);
+}
+
 export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<"loading" | "ready" | "login" | "error">(
     "loading",
@@ -226,10 +237,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         if (
           saved &&
           next &&
-          (next.id !== saved.owner.id ||
-            next.displayName !== saved.owner.displayName ||
-            next.source !== saved.owner.source ||
-            next.issuer !== saved.owner.issuer ||
+          (ownerKey(next) !== ownerKey(saved.owner) ||
             !next.caseAccess ||
             standaloneLogin ||
             window.location.pathname !== "/cases/new")
@@ -245,7 +253,8 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         if (next && pendingHold() && !partial) {
           if (
             current &&
-            (current.id !== next.id || current.caseAccess !== next.caseAccess)
+            (ownerKey(current) !== ownerKey(next) ||
+              current.caseAccess !== next.caseAccess)
           ) {
             current = null;
             bindPlatformActor("");
@@ -271,7 +280,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         const same =
           current &&
           next &&
-          current.id === next.id &&
+          ownerKey(current) === ownerKey(next) &&
           current.caseAccess === next.caseAccess;
         if (current === undefined || current?.id !== next?.id)
           channel?.postMessage(next?.id ?? null);
@@ -321,7 +330,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           saved = undefined;
           setAwaitingLogin(false);
         }
-        if (current !== undefined && event.data !== (current?.id ?? null)) {
+        if (current === undefined || event.data !== (current?.id ?? null)) {
           hide();
           recheck();
         }
@@ -448,7 +457,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         </section>
       )}
       {actor && (
-        <div key={actor.id} hidden={state !== "ready"}>
+        <div key={ownerKey(actor)} hidden={state !== "ready"}>
           {actor.caseAccess && <OperationNotice actor={actor.id} />}
           {actor.caseAccess ? (
             <NewCaseRecovery.Provider
