@@ -8,7 +8,33 @@
     <title>油脂截留器設計計算系統</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <section class="empty-state" role="status" id="startup">
+        <p>正在載入油脂截留器計算系統…</p>
+        <div hidden>
+          <p>頁面尚未載入完成。請確認連線後再試。</p>
+          <button class="button primary" type="button">重新載入此頁</button>
+        </div>
+      </section>
+    </div>
+    <script>
+      // The entry module itself may no longer exist after a release.
+      function showRetry() {
+        const panel = document.getElementById("startup");
+        if (!panel) return;
+        panel.querySelector("p").hidden = true;
+        panel.querySelector("div").hidden = false;
+        panel.querySelector("button").onclick = () => location.reload();
+      }
+      window.addEventListener(
+        "error",
+        (event) => {
+          if (event.target instanceof HTMLScriptElement) showRetry();
+        },
+        true,
+      );
+      setTimeout(showRetry, 8000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

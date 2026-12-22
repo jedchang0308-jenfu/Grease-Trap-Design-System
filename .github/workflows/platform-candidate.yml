@@ -37,6 +37,7 @@ jobs:
       - run: npm test
       - run: npm run build:platform
       - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - run: node scripts/dev025-assets.test.mjs
       - name: Check cases, sessions and browser workflow on disposable PostgreSQL
         run: |
           createdb grease_cases_test
