@@ -54,6 +54,51 @@ const noDbCode = `require("node:http").createServer((req,res)=>{
  if(page)return res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>油脂截留器計算系統更新中</title><main style="max-width:28rem;margin:12vh auto;padding:2rem;font:1rem/1.7 system-ui;color:#154347"><strong>油脂截留器計算系統</strong><h1>系統更新中</h1><p>請保留編輯中的分頁，已送出的案件請勿重複送出。</p><p role="status">每分鐘自動檢查一次，恢復後將返回案件頁面。</p><button type="button">立即檢查</button></main><script>const b=document.querySelector("button");async function check(){if(b.disabled||document.hidden)return;b.disabled=true;try{const r=await fetch("/api/service-status",{credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});const d=await r.json();if(r.ok&&d.version===1&&d.eventId&&d.scope==="all"&&d.state==="ready"&&Date.parse(d.updatedAt)<=Date.now()+2000&&Date.parse(d.updatedAt)<Date.parse(d.expiresAt)&&Date.parse(d.expiresAt)>Date.now())location.replace(location.pathname.startsWith("/cases/")?location.pathname:"/cases")}catch{}finally{b.disabled=false}}b.onclick=check;setInterval(check,60000);document.addEventListener("visibilitychange",check)</script></html>');
  res.end("系統維護中，請稍後再試。")
 }).listen(Number(process.env.PORT||8080),"0.0.0.0")`;
+const resumePage = `
+const b=document.querySelector("button"),note=document.querySelector("[role=status]");
+let active,offline=false,returned=false;
+function suspend(){
+  active?.abort();
+  active=undefined;
+  b.disabled=offline;
+}
+async function check(){
+  if(active||returned||offline||document.hidden)return;
+  const request=new AbortController();
+  active=request;
+  b.disabled=true;
+  note.textContent="正在確認服務狀態…";
+  try{
+    const r=await fetch("/api/service-status",{credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.any([request.signal,AbortSignal.timeout(8000)])});
+    if(r.status!==200||r.headers.get("content-type")?.split(";")[0]!=="application/json")return;
+    const d=await r.json();
+    const now=Date.now(),updated=Date.parse(d.updatedAt),expires=Date.parse(d.expiresAt);
+    if(request!==active||d.version!==1||typeof d.eventId!=="string"||!d.eventId.trim()||d.scope!=="all"||d.state!=="ready"||!(updated<=now+2000&&updated<expires&&expires>now))return;
+    const key="grease.hold.return";
+    if(now-Number(sessionStorage.getItem(key))<60000)return;
+    sessionStorage.setItem(key,String(now));
+    returned=true;
+    location.replace(location.pathname.startsWith("/cases/")?location.pathname:"/cases");
+  }catch{}finally{
+    if(request===active&&!returned){
+      active=undefined;
+      b.disabled=false;
+      note.textContent="尚未確認服務恢復，將於一分鐘後再檢查。";
+    }
+  }
+}
+b.onclick=check;
+setInterval(check,60000);
+window.addEventListener("pagehide",suspend);
+window.addEventListener("pageshow",e=>{if(e.persisted){returned=false;check()}});
+window.addEventListener("offline",()=>{offline=true;suspend();note.textContent="目前離線，請保留此頁。連線恢復後會自動檢查。"});
+window.addEventListener("online",()=>{offline=false;check()});
+document.addEventListener("visibilitychange",()=>document.hidden?suspend():check());
+`;
+const resumeHoldingCode = noDbCode.replace(
+  /<script>.*?<\/script>/,
+  () => "<script>" + JSON.stringify(resumePage).slice(1, -1) + "</script>",
+);
 // Do not change the command of a revision already bound to a historical plan.
 export function holdingTemplate(revision = hold) {
   const previous = [
@@ -85,7 +130,12 @@ export function holdingTemplate(revision = hold) {
                     "Date.now()+2000&&Date.parse(d.updatedAt)<Date.parse(d.expiresAt)",
                     "Date.now()",
                   )
-                : noDbCode,
+                : [
+                      site + "-hold-26d2745e72e8",
+                      site + "-hold-09ca250598e1",
+                    ].includes(revision)
+                  ? noDbCode
+                  : resumeHoldingCode,
         ],
         ports: [{ name: "http1", containerPort: 8080 }],
         resources: { limits: { cpu: "1", memory: "256Mi" }, cpuIdle: true },
@@ -586,12 +636,35 @@ export function clockReleasePlanner(commit, digest) {
   return noticeRelease(commit, digest, released, released.image, false);
 }
 
-export function scheduleReleasePlanner(commit, digest) {
+const scheduledBase = {
+  candidate: site + "-app-26d2745e72e8",
+  image:
+    repo + "35d34fcb2ee23ee0d59440f79d966b76e6b9ca0e66f2c85cf15f7ea71ec5787f",
+};
+
+export function recoveryReleasePlanner(commit, digest) {
   const base = {
-    candidate: site + "-app-26d2745e72e8",
+    candidate: site + "-app-09ca250598e1",
     image:
-      repo + "35d34fcb2ee23ee0d59440f79d966b76e6b9ca0e66f2c85cf15f7ea71ec5787f",
+      repo + "3437fad3b2f30cca9cb151bd0b90061435e2cb91cfbcdf5f9f1446a9b0fa6e14",
   };
+  const planner = noticeRelease(commit, digest, base, base.image, false);
+  assert(
+    ![released.image, scheduledBase.image, base.image].includes(
+      repo + digest.slice(7),
+    ),
+    "historical image",
+  );
+  assert(
+    ![released, scheduledBase, base].some(
+      (item) => item.candidate === site + "-app-" + commit.slice(0, 12),
+    ),
+    "historical source",
+  );
+  return planner;
+}
+export function scheduleReleasePlanner(commit, digest) {
+  const base = scheduledBase;
   assert.notEqual(repo + digest.slice(7), released.image, "historical image");
   return noticeRelease(commit, digest, base, base.image, false);
 }

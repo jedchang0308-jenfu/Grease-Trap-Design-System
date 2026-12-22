@@ -12,6 +12,7 @@ import {
   dev025Planner,
   clockReleasePlanner,
   scheduleReleasePlanner,
+  recoveryReleasePlanner,
   readInventory,
   serviceName,
   jobName,
@@ -281,7 +282,60 @@ test("Holding command needs only node:http and never serves business data", asyn
       headers: { Accept: "text/html" },
     });
     assert.equal(page.status, 503);
-    assert.match(await page.text(), /系統更新中/);
+    const html = await page.text();
+    assert.match(html, /系統更新中/);
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const button = {},
+      note = {},
+      window = new EventTarget(),
+      targets = [],
+      queue = [];
+    const document = Object.assign(new EventTarget(), {
+      hidden: false,
+      querySelector: (key) => (key === "button" ? button : note),
+    });
+    runInNewContext(script, {
+      document,
+      window,
+      AbortController,
+      AbortSignal,
+      setInterval() {},
+      sessionStorage: { getItem: () => null, setItem() {} },
+      location: {
+        pathname: "/cases/new",
+        replace: (path) => targets.push(path),
+      },
+      fetch: () => new Promise((resolve) => queue.push(resolve)),
+    });
+    const ready = {
+      version: 1,
+      eventId: "fixture",
+      scope: "all",
+      state: "ready",
+      updatedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 90000).toISOString(),
+    };
+    const old = button.onclick();
+    window.dispatchEvent(new Event("offline"));
+    queue.shift()(Response.json(ready));
+    await old;
+    assert.deepEqual(targets, []);
+    assert.match(note.textContent, /離線/);
+    window.dispatchEvent(new Event("online"));
+    queue.shift()(Response.json({ ...ready, eventId: " " }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(targets, []);
+    const hidden = button.onclick();
+    document.hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    queue.shift()(Response.json(ready));
+    await hidden;
+    assert.deepEqual(targets, []);
+    document.hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    queue.shift()(Response.json(ready));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(targets, ["/cases/new"]);
     const signal = await fetch(origin + "/api/service-status");
     assert.equal(signal.headers.has("set-cookie"), false);
     assert.equal((await signal.json()).state, "maintenance");
@@ -623,8 +677,8 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   await clock("verify", next, logs7, applicationGet);
   const current = structuredClone(next);
   const update = scheduleReleasePlanner(
-    "e".repeat(40),
-    "sha256:" + "d".repeat(64),
+    "09ca250598e1fdfdddf5209867739fad883ea613",
+    "sha256:3437fad3b2f30cca9cb151bd0b90061435e2cb91cfbcdf5f9f1446a9b0fa6e14",
   );
   await assert.rejects(update("verify-original", s));
   const serving = await update("verify-original", current);
@@ -636,6 +690,35 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   apply(current, await update("stage", current, inspected));
   apply(current, await update("promote", current, inspected, applicationGet));
   await update("verify", current, inspected, applicationGet);
+  const candidate = structuredClone(current);
+  const recovery = recoveryReleasePlanner(
+    "e".repeat(40),
+    "sha256:" + "d".repeat(64),
+  );
+  assert.throws(
+    () =>
+      recoveryReleasePlanner(
+        "e".repeat(40),
+        "sha256:3437fad3b2f30cca9cb151bd0b90061435e2cb91cfbcdf5f9f1446a9b0fa6e14",
+      ),
+    /historical image/,
+  );
+  await assert.rejects(recovery("verify-original", next));
+  const prior = await recovery("verify-original", candidate);
+  apply(candidate, await recovery("prepare-hold", candidate));
+  apply(candidate, await recovery("drain", candidate, [], maintenanceGet));
+  Object.assign(candidate.job, (await recovery("bind", candidate)).body);
+  await assert.rejects(recovery("migrate", candidate), /program only/);
+  const checked = await inspect(candidate, 7, recovery, 7);
+  apply(candidate, await recovery("stage", candidate, checked));
+  apply(
+    candidate,
+    await recovery("promote", candidate, checked, applicationGet),
+  );
+  await recovery("verify", candidate, checked, applicationGet);
+  apply(candidate, await recovery("drain", candidate));
+  apply(candidate, await recovery("restore", candidate));
+  assert.deepEqual(await recovery("verify-original", candidate), prior);
   apply(current, await update("drain", current));
   apply(current, await update("restore", current));
   assert.deepEqual(await update("verify-original", current), serving);
