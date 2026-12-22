@@ -66,6 +66,7 @@ export async function platformRequest<T>(
   options: {
     method?: string;
     body?: unknown;
+    passive?: boolean;
     previous?: { tag: string; value: T };
     onTag?: (tag: string) => void;
   } = {},
@@ -77,6 +78,7 @@ export async function platformRequest<T>(
   if (actorHeader) headers.set("X-Grease-Actor", actorHeader);
   if (options.previous?.tag) headers.set("If-None-Match", options.previous.tag);
   const writing = !!options.method && options.method !== "GET";
+  if (!writing && options.passive) headers.set("X-Jenfu-Session-Probe", "1");
   if (writing && pendingHold())
     throw new AppProblem({
       code: "SERVICE_MAINTENANCE",

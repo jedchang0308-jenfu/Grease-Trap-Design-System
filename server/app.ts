@@ -231,7 +231,10 @@ export function createApp(
         const actor = await transaction(pool, (db) =>
           sessionActor(db, token, config.local?.mode),
         );
-        if (actor.persistenceMode === "local-unbounded")
+        if (
+          actor.persistenceMode === "local-unbounded" &&
+          req.headers["x-jenfu-session-probe"] !== "1"
+        )
           res.setHeader(
             "Set-Cookie",
             cookie(sessionCookie, token, localPersistentCookieSeconds),
@@ -258,7 +261,10 @@ export function createApp(
             expected !== encodeURIComponent(actor.id)
           )
             throw httpError(401, "登入身分已變更，請重新確認。");
-          if (actor.persistenceMode === "local-unbounded")
+          if (
+            actor.persistenceMode === "local-unbounded" &&
+            req.headers["x-jenfu-session-probe"] !== "1"
+          )
             res.setHeader(
               "Set-Cookie",
               cookie(sessionCookie, token, localPersistentCookieSeconds),

@@ -94,12 +94,17 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     void read();
     const timer = window.setInterval(read, 60000);
     document.addEventListener("visibilitychange", read);
+    const suspend = () => pending?.abort();
+    window.addEventListener("offline", suspend);
+    window.addEventListener("pagehide", suspend);
     window.addEventListener("online", read);
     return () => {
       pending?.abort();
       window.clearInterval(timer);
       window.clearTimeout(expiry);
       document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("offline", suspend);
+      window.removeEventListener("pagehide", suspend);
       window.removeEventListener("online", read);
     };
   }, []);
@@ -112,7 +117,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("grease-session")
         : null;
-    async function check(refresh = true, silent = false) {
+    async function check(refresh = true, silent = false, passive = true) {
       if (pending || document.hidden) return;
       const request = new AbortController();
       window.clearTimeout(retry);
@@ -142,9 +147,11 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
             /* Still check for authoritative revocation. */
           }
         }
+        const headers = new Headers({ Accept: "application/json" });
+        if (passive || generation) headers.set("X-Jenfu-Session-Probe", "1");
         const result = await fetch("/api/auth/session", {
           cache: "no-store",
-          headers: { Accept: "application/json" },
+          headers,
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
         });
         if (result.status === 503) {
@@ -272,10 +279,26 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener(checkSessionEvent, denied);
     window.addEventListener("grease:retry", recheck);
+    const offline = () => {
+      window.clearTimeout(retry);
+      pending?.abort();
+      pending = undefined;
+      setState("error");
+    };
+    window.addEventListener("offline", offline);
     window.addEventListener("online", recheck);
     let active = true;
     queueMicrotask(() => {
-      if (active && current === undefined) recheck();
+      if (!active || current !== undefined) return;
+      let returning = true;
+      try {
+        returning =
+          Date.now() - Number(sessionStorage.getItem("grease.hold.return")) <
+          60000;
+      } catch {
+        /* Treat unavailable storage as a passive visit. */
+      }
+      void check(true, false, returning);
     });
     return () => {
       active = false;
@@ -289,6 +312,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("pageshow", restore);
       window.removeEventListener(checkSessionEvent, denied);
       window.removeEventListener("grease:retry", recheck);
+      window.removeEventListener("offline", offline);
       window.removeEventListener("online", recheck);
     };
   }, []);
