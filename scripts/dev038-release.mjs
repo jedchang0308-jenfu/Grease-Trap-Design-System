@@ -643,20 +643,28 @@ const scheduledBase = {
 };
 
 export function recoveryReleasePlanner(commit, digest) {
-  const base = {
+  const previousBase = {
     candidate: site + "-app-09ca250598e1",
     image:
       repo + "3437fad3b2f30cca9cb151bd0b90061435e2cb91cfbcdf5f9f1446a9b0fa6e14",
   };
+  const base = {
+    candidate: site + "-app-77cbfce59f78",
+    image:
+      repo + "3e952011fdd691c4eddf53b0d7563a58a6bc6886c8fb1d18330eb98a3812161f",
+  };
   const planner = noticeRelease(commit, digest, base, base.image, false);
   assert(
-    ![released.image, scheduledBase.image, base.image].includes(
-      repo + digest.slice(7),
-    ),
+    ![
+      released.image,
+      scheduledBase.image,
+      previousBase.image,
+      base.image,
+    ].includes(repo + digest.slice(7)),
     "historical image",
   );
   assert(
-    ![released, scheduledBase, base].some(
+    ![released, scheduledBase, previousBase, base].some(
       (item) => item.candidate === site + "-app-" + commit.slice(0, 12),
     ),
     "historical source",

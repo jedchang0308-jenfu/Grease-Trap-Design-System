@@ -1,5 +1,5 @@
-# One-release bridge for open #33 tabs without a lazy-load recovery UI.
-FROM asia-east1-docker.pkg.dev/jenfu-platform-prod/grease-trap-release/app@sha256:3437fad3b2f30cca9cb151bd0b90061435e2cb91cfbcdf5f9f1446a9b0fa6e14 AS prior_ui
+# One-release bridge for open #34 tabs during the notice update.
+FROM asia-east1-docker.pkg.dev/jenfu-platform-prod/grease-trap-release/app@sha256:3e952011fdd691c4eddf53b0d7563a58a6bc6886c8fb1d18330eb98a3812161f AS prior_ui
 
 FROM node:24-bookworm-slim AS build
 WORKDIR /app

@@ -677,8 +677,8 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   await clock("verify", next, logs7, applicationGet);
   const current = structuredClone(next);
   const update = scheduleReleasePlanner(
-    "09ca250598e1fdfdddf5209867739fad883ea613",
-    "sha256:3437fad3b2f30cca9cb151bd0b90061435e2cb91cfbcdf5f9f1446a9b0fa6e14",
+    "77cbfce59f78c356b36c3b0dcb673377ddd50474",
+    "sha256:3e952011fdd691c4eddf53b0d7563a58a6bc6886c8fb1d18330eb98a3812161f",
   );
   await assert.rejects(update("verify-original", s));
   const serving = await update("verify-original", current);
@@ -699,7 +699,7 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
     () =>
       recoveryReleasePlanner(
         "e".repeat(40),
-        "sha256:3437fad3b2f30cca9cb151bd0b90061435e2cb91cfbcdf5f9f1446a9b0fa6e14",
+        "sha256:3e952011fdd691c4eddf53b0d7563a58a6bc6886c8fb1d18330eb98a3812161f",
       ),
     /historical image/,
   );
