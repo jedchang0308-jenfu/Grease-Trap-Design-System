@@ -133,9 +133,53 @@ test("stale assets preserve the URL and offer a manual recovery without login", 
               const signal = async (name) => {
                 phase = name;
                 await page.evaluate(() =>
-                  window.dispatchEvent(new Event("online")),
+                  globalThis.dispatchEvent(new Event("online")),
                 );
               };
+              // An earlier readiness lookup must not override a later session denial.
+              let stale;
+              await page.route(
+                "**/api/service-status",
+                (route) => {
+                  stale = route;
+                },
+                { times: 1 },
+              );
+              await page.route(
+                "**/api/auth/session",
+                (route) =>
+                  route.fulfill({
+                    status: 503,
+                    contentType: "text/plain",
+                    body: "系統維護中，請稍後再試。",
+                  }),
+                { times: 1 },
+              );
+              const maintenance = page.getByText(/系統更新中，恢復後/);
+              await page.evaluate(() =>
+                globalThis.document.dispatchEvent(
+                  new Event("visibilitychange"),
+                ),
+              );
+              await maintenance.waitFor();
+              let lateReads = 0;
+              const count = (req) => {
+                if (new URL(req.url()).pathname === "/api/auth/session")
+                  lateReads++;
+              };
+              page.on("request", count);
+              assert.ok(stale);
+              const delivered = page.waitForResponse("**/api/service-status");
+              await stale.fallback();
+              await (await delivered).finished();
+              await page.waitForTimeout(400);
+              page.off("request", count);
+              assert.equal(
+                lateReads,
+                0,
+                "stale ready restarted session checks during a newer hold",
+              );
+              assert.ok(await maintenance.isVisible());
               await signal("maintenance");
               await page.getByText(/系統更新中，恢復後/).waitFor();
               assert.equal(await task.isVisible(), false);

@@ -37,6 +37,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       if (document.hidden) return;
       const request = new AbortController();
       pending = request;
+      const generation = pendingHold();
       try {
         const response = await fetch("/api/service-status", {
           credentials: "omit",
@@ -49,7 +50,8 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           response.status === 503 && raw.trim() === "系統維護中，請稍後再試。"
             ? { code: "SERVICE_MAINTENANCE" }
             : JSON.parse(raw);
-        if (request.signal.aborted) return;
+        // A session or write may have entered a new hold during this read.
+        if (request.signal.aborted || generation !== pendingHold()) return;
         if (response.status === 503 && data.code === "SERVICE_MAINTENANCE") {
           setSchedule(undefined);
           holdWrites();
