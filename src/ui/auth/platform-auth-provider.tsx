@@ -25,7 +25,8 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   const [standalone, setStandalone] = useState(false);
   const [actor, setActor] = useState<Actor | null>(null);
   const [maintenance, setMaintenance] = useState(false);
-  const [schedule, setSchedule] = useState("");
+  const [schedule, setSchedule] = useState<{ key: string; message: string }>();
+  const [dismissed, setDismissed] = useState("");
   useEffect(() => {
     let pending: AbortController | undefined;
     let expiry: number | undefined;
@@ -44,6 +45,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         const data = await response.json();
         if (request.signal.aborted) return;
         if (response.status === 503 && data.code === "SERVICE_MAINTENANCE") {
+          setSchedule(undefined);
           holdWrites();
           window.dispatchEvent(new Event(checkSessionEvent));
           return;
@@ -51,26 +53,37 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         if (
           !response.ok ||
           data.version !== 1 ||
-          !data.eventId ||
+          typeof data.eventId !== "string" ||
+          !data.eventId.trim() ||
+          !(Date.parse(data.updatedAt) <= Date.now() + 2000) ||
+          !(Date.parse(data.updatedAt) < Date.parse(data.expiresAt)) ||
           !(Date.parse(data.expiresAt) > Date.now())
         )
           return;
-        if (data.state === "ready" && data.scope === "all") setSchedule("");
+        if (data.state === "ready" && data.scope === "all")
+          setSchedule(undefined);
         if (
           data.state === "scheduled" &&
           ["all", "writes"].includes(data.scope) &&
           Date.parse(data.startsAt) > Date.now() &&
           Date.parse(data.startsAt) < Date.parse(data.expiresAt)
         ) {
-          setSchedule(
-            (data.scope === "writes" ? "預計暫停寫入" : "預計更新系統") +
+          setSchedule({
+            key: JSON.stringify([
+              data.eventId,
+              data.scope,
+              data.startsAt,
+              data.updatedAt,
+            ]),
+            message:
+              (data.scope === "writes" ? "預計暫停寫入" : "預計更新系統") +
               "（" +
               new Date(data.startsAt).toLocaleString("zh-TW") +
               "），請先儲存工作。",
-          );
+          });
           window.clearTimeout(expiry);
           expiry = window.setTimeout(
-            () => setSchedule(""),
+            () => setSchedule(undefined),
             Date.parse(data.startsAt) - Date.now(),
           );
         }
@@ -292,7 +305,20 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   }
   return (
     <>
-      {schedule && state === "ready" && <aside role="status">{schedule}</aside>}
+      {schedule && state === "ready" && (
+        <aside role="status">
+          {dismissed !== schedule.key && schedule.message}
+          <button
+            type="button"
+            aria-expanded={dismissed !== schedule.key}
+            onClick={() =>
+              setDismissed(dismissed === schedule.key ? "" : schedule.key)
+            }
+          >
+            {dismissed === schedule.key ? "展開預告" : "收起預告"}
+          </button>
+        </aside>
+      )}
       {state === "loading" && <div role="status">確認登入狀態中…</div>}
       {state === "error" && (
         <section role="status">
