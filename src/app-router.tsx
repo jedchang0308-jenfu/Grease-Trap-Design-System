@@ -10,6 +10,27 @@ import {
 import { AuthProvider } from "@/ui/auth/auth-provider";
 import { CasesList } from "@/ui/cases/cases-list";
 
+function PageUnavailable() {
+  return (
+    <section className="empty-state" role="alert">
+      <h1>這個頁面暫時無法載入</h1>
+      <p>請確認連線後再試。已送出的案件請先查回，避免重複建立。</p>
+      <button
+        className="button primary"
+        type="button"
+        ref={(button) => {
+          button?.focus();
+        }}
+        onClick={() => window.location.reload()}
+      >
+        重新載入此頁
+      </button>
+    </section>
+  );
+}
+
+const unavailable = () => ({ default: PageUnavailable });
+
 // A deep link should start its data read as soon as the module arrives.
 // Waiting for a second Suspense reveal after auth delayed this by ~300 ms.
 function CaseWorkbench({ caseId }: { caseId: string }) {
@@ -30,10 +51,7 @@ function CaseWorkbench({ caseId }: { caseId: string }) {
       active = false;
     };
   }, []);
-  if (failed)
-    return (
-      <button onClick={() => window.location.reload()}>重新載入案件</button>
-    );
+  if (failed) return <PageUnavailable />;
   return Workbench ? (
     <Workbench key={caseId} caseId={caseId} />
   ) : (
@@ -41,27 +59,37 @@ function CaseWorkbench({ caseId }: { caseId: string }) {
   );
 }
 const CaseHistoryDetail = lazy(() =>
-  import("@/ui/cases/case-history-detail").then((m) => ({
-    default: m.CaseHistoryDetail,
-  })),
+  import("@/ui/cases/case-history-detail")
+    .then((m) => ({
+      default: m.CaseHistoryDetail,
+    }))
+    .catch(unavailable),
 );
 const CaseHistoryList = lazy(() =>
-  import("@/ui/cases/case-history-list").then((m) => ({
-    default: m.CaseHistoryList,
-  })),
+  import("@/ui/cases/case-history-list")
+    .then((m) => ({
+      default: m.CaseHistoryList,
+    }))
+    .catch(unavailable),
 );
 const NewCaseWizard = lazy(() =>
-  import("@/ui/cases/new-case-wizard").then((m) => ({
-    default: m.NewCaseWizard,
-  })),
+  import("@/ui/cases/new-case-wizard")
+    .then((m) => ({
+      default: m.NewCaseWizard,
+    }))
+    .catch(unavailable),
 );
 const ReportPreview = lazy(() =>
-  import("@/ui/report/report-preview").then((m) => ({
-    default: m.ReportPreview,
-  })),
+  import("@/ui/report/report-preview")
+    .then((m) => ({
+      default: m.ReportPreview,
+    }))
+    .catch(unavailable),
 );
 const RulesList = lazy(() =>
-  import("@/ui/rules/rules-list").then((m) => ({ default: m.RulesList })),
+  import("@/ui/rules/rules-list")
+    .then((m) => ({ default: m.RulesList }))
+    .catch(unavailable),
 );
 
 function CaseRoute({

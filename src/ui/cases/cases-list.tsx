@@ -59,42 +59,49 @@ export function CasesList() {
   const remoteSearch = platform ? "" : search;
   const remoteMode = platform ? "" : mode;
   const remoteStatus = platform ? "" : status;
-  const load = useCallback(async () => {
-    const request = ++generation.current;
-    setLoading(true);
-    setProblem(null);
-    try {
-      let tag = "";
-      const records = platform
-        ? await platformRequest<SummaryRow[]>("/api/cases?view=summary-v1", {
-            previous: previous.current,
-            onTag: (value) => {
-              tag = value;
-            },
-          })
-        : await listCases({
-            search: remoteSearch,
-            mode: remoteMode,
-            status: remoteStatus,
-          });
-      if (request !== generation.current || records === previous.current?.value)
-        return;
-      if (platform) previous.current = { tag, value: records };
-      setItems(records);
-    } catch (error) {
-      if (request === generation.current)
-        setProblem(toProblem(error, "案件載入未完成，請重試。"));
-    } finally {
-      if (request === generation.current) setLoading(false);
-    }
-  }, [remoteMode, remoteSearch, remoteStatus]);
+  const load = useCallback(
+    async (passive = false) => {
+      const request = ++generation.current;
+      setLoading(true);
+      setProblem(null);
+      try {
+        let tag = "";
+        const records = platform
+          ? await platformRequest<SummaryRow[]>("/api/cases?view=summary-v1", {
+              passive,
+              previous: previous.current,
+              onTag: (value) => {
+                tag = value;
+              },
+            })
+          : await listCases({
+              search: remoteSearch,
+              mode: remoteMode,
+              status: remoteStatus,
+            });
+        if (
+          request !== generation.current ||
+          records === previous.current?.value
+        )
+          return;
+        if (platform) previous.current = { tag, value: records };
+        setItems(records);
+      } catch (error) {
+        if (request === generation.current)
+          setProblem(toProblem(error, "案件載入未完成，請重試。"));
+      } finally {
+        if (request === generation.current) setLoading(false);
+      }
+    },
+    [remoteMode, remoteSearch, remoteStatus],
+  );
 
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
-      if (active) void load();
+      if (active) void load(true);
     });
-    const refresh = () => void load();
+    const refresh = () => void load(true);
     if (platform) window.addEventListener(refreshListEvent, refresh);
     return () => {
       active = false;

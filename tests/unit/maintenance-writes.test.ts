@@ -4,6 +4,7 @@ import {
   pendingHold,
   platformRequest,
   readyForWrites,
+  validServicePhase,
   resumeWrites,
 } from "../../src/infrastructure/data/platform-api";
 
@@ -20,7 +21,7 @@ it("keeps a newer maintenance interval closed despite delayed identity and readi
   holdWrites();
   const old = pendingHold();
   holdWrites();
-  resumeWrites(old);
+  resumeWrites(old, ready, now);
   expect(pendingHold()).toBeGreaterThan(old);
   for (const patch of [
     { eventId: "" },
@@ -43,6 +44,13 @@ it("keeps a newer maintenance interval closed despite delayed identity and readi
     platformRequest("/api/cases", { method: "POST" }),
   ).rejects.toMatchObject({ details: { code: "SERVICE_MAINTENANCE" } });
   expect(readyForWrites(200, ready, now)).toBe(true);
-  resumeWrites(pendingHold());
+  const partial = { ...ready, state: "degraded", scope: "writes" };
+  expect(validServicePhase(200, partial, now, true)).toBe(true);
+  expect(validServicePhase(200, partial, now + 90000, true)).toBe(false);
+  resumeWrites(pendingHold(), partial, now);
+  expect(pendingHold()).toBeGreaterThan(0);
+  resumeWrites(pendingHold(), ready, now + 90000);
+  expect(pendingHold()).toBeGreaterThan(0);
+  resumeWrites(pendingHold(), ready, now);
   expect(pendingHold()).toBe(0);
 });

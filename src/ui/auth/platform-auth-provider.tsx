@@ -1,11 +1,14 @@
 import { fromPlatformLaunch, requestPlatformLogout } from "./platformLogout";
 import { OperationNotice } from "./operation-notice";
-import { useEffect, useState, type ReactNode } from "react";
+import { NewCaseRecovery } from "./new-case-recovery";
+import type { NewCaseDraft } from "../cases/new-case-wizard";
+import { useEffect, useState, useRef, type ReactNode } from "react";
 import {
   bindPlatformActor,
   holdWrites,
   pendingHold,
   readyForWrites,
+  validServicePhase,
   resumeWrites,
   checkSessionEvent,
   refreshListEvent,
@@ -14,16 +17,33 @@ import {
 interface Actor {
   id: string;
   displayName: string;
+  issuer?: string | null;
+  source?: string;
   caseAccess: boolean;
   expiresAt: string | null;
+}
+
+// Keep the complete identity in memory. A principal ID alone can outlive
+// an employee link or a change of login source.
+function ownerKey(actor: Actor) {
+  return JSON.stringify([
+    actor.id,
+    actor.displayName,
+    actor.source,
+    actor.issuer,
+  ]);
 }
 
 export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<"loading" | "ready" | "login" | "error">(
     "loading",
   );
+  const capture = useRef<NewCaseDraft | null>(null);
+  const [restored, setRestored] = useState<NewCaseDraft | null>(null);
+  const [awaitingLogin, setAwaitingLogin] = useState(false);
   const [standalone, setStandalone] = useState(false);
   const [actor, setActor] = useState<Actor | null>(null);
+  const [readOnly, setReadOnly] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
   const [schedule, setSchedule] = useState<{ key: string; message: string }>();
   const [dismissed, setDismissed] = useState("");
@@ -35,6 +55,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       if (document.hidden) return;
       const request = new AbortController();
       pending = request;
+      const generation = pendingHold();
       try {
         const response = await fetch("/api/service-status", {
           credentials: "omit",
@@ -42,8 +63,13 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           redirect: "error",
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
         });
-        const data = await response.json();
-        if (request.signal.aborted) return;
+        const raw = await response.text();
+        const data =
+          response.status === 503 && raw.trim() === "系統維護中，請稍後再試。"
+            ? { code: "SERVICE_MAINTENANCE" }
+            : JSON.parse(raw);
+        // A session or write may have entered a new hold during this read.
+        if (request.signal.aborted || generation !== pendingHold()) return;
         if (response.status === 503 && data.code === "SERVICE_MAINTENANCE") {
           setSchedule(undefined);
           holdWrites();
@@ -60,8 +86,16 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           !(Date.parse(data.expiresAt) > Date.now())
         )
           return;
-        if (data.state === "ready" && data.scope === "all")
+        if (validServicePhase(response.status, data, Date.now(), true)) {
           setSchedule(undefined);
+          holdWrites();
+          window.dispatchEvent(new Event(checkSessionEvent));
+          return;
+        }
+        if (readyForWrites(response.status, data)) {
+          setSchedule(undefined);
+          if (pendingHold()) window.dispatchEvent(new Event(checkSessionEvent));
+        }
         if (
           data.state === "scheduled" &&
           ["all", "writes"].includes(data.scope) &&
@@ -94,17 +128,23 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     void read();
     const timer = window.setInterval(read, 60000);
     document.addEventListener("visibilitychange", read);
+    const suspend = () => pending?.abort();
+    window.addEventListener("offline", suspend);
+    window.addEventListener("pagehide", suspend);
     window.addEventListener("online", read);
     return () => {
       pending?.abort();
       window.clearInterval(timer);
       window.clearTimeout(expiry);
       document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("offline", suspend);
+      window.removeEventListener("pagehide", suspend);
       window.removeEventListener("online", read);
     };
   }, []);
   useEffect(() => {
     let current: Actor | null | undefined;
+    let saved: { owner: Actor; draft: NewCaseDraft } | undefined;
     let pending: AbortController | undefined;
     let expiry: number | undefined;
     let retry: number | undefined;
@@ -112,7 +152,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("grease-session")
         : null;
-    async function check(refresh = true, silent = false) {
+    async function check(refresh = true, silent = false, passive = true) {
       if (pending || document.hidden) return;
       const request = new AbortController();
       window.clearTimeout(retry);
@@ -122,7 +162,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       let holding = false;
       try {
         const generation = pendingHold();
-        let ready = false;
+        let proof: unknown;
         if (generation) {
           try {
             const status = await fetch("/api/service-status", {
@@ -134,17 +174,21 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
                 AbortSignal.timeout(8000),
               ]),
             });
-            ready =
+            if (
+              status.status === 200 &&
               status.headers.get("content-type")?.split(";")[0] ===
-                "application/json" &&
-              readyForWrites(status.status, await status.json());
+                "application/json"
+            )
+              proof = await status.json();
           } catch {
             /* Still check for authoritative revocation. */
           }
         }
+        const headers = new Headers({ Accept: "application/json" });
+        if (passive || generation) headers.set("X-Jenfu-Session-Probe", "1");
         const result = await fetch("/api/auth/session", {
           cache: "no-store",
-          headers: { Accept: "application/json" },
+          headers,
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
         });
         if (result.status === 503) {
@@ -190,11 +234,27 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           );
           return;
         }
-        if (next && ready) resumeWrites(generation);
-        if (next && pendingHold()) {
+        if (
+          saved &&
+          next &&
+          (ownerKey(next) !== ownerKey(saved.owner) ||
+            !next.caseAccess ||
+            standaloneLogin ||
+            window.location.pathname !== "/cases/new")
+        ) {
+          saved = undefined;
+          setAwaitingLogin(false);
+        }
+        if (next && generation) resumeWrites(generation, proof);
+        const partial =
+          !!generation &&
+          pendingHold() === generation &&
+          validServicePhase(200, proof, Date.now(), true);
+        if (next && pendingHold() && !partial) {
           if (
             current &&
-            (current.id !== next.id || current.caseAccess !== next.caseAccess)
+            (ownerKey(current) !== ownerKey(next) ||
+              current.caseAccess !== next.caseAccess)
           ) {
             current = null;
             bindPlatformActor("");
@@ -202,16 +262,32 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           }
           throw new Error("STATUS_NOT_READY");
         }
+        if (
+          !next &&
+          current &&
+          !standaloneLogin &&
+          current.caseAccess &&
+          current.expiresAt &&
+          Date.parse(current.expiresAt) <= Date.now() &&
+          capture.current &&
+          window.location.pathname === "/cases/new"
+        ) {
+          saved = { owner: current, draft: capture.current };
+        }
+        setRestored(next && saved ? saved.draft : null);
+        if (next) saved = undefined;
+        setAwaitingLogin(Boolean(saved));
         const same =
           current &&
           next &&
-          current.id === next.id &&
+          ownerKey(current) === ownerKey(next) &&
           current.caseAccess === next.caseAccess;
         if (current === undefined || current?.id !== next?.id)
           channel?.postMessage(next?.id ?? null);
         current = next;
         bindPlatformActor(next?.id ?? "");
         setActor(next);
+        setReadOnly(partial);
         setMaintenance(false);
         setStandalone(standaloneLogin);
         setState(next ? "ready" : "login");
@@ -250,7 +326,11 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     }
     if (channel)
       channel.onmessage = (event) => {
-        if (current !== undefined && event.data !== (current?.id ?? null)) {
+        if (saved && event.data !== saved.owner.id) {
+          saved = undefined;
+          setAwaitingLogin(false);
+        }
+        if (current === undefined || event.data !== (current?.id ?? null)) {
           hide();
           recheck();
         }
@@ -272,10 +352,26 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener(checkSessionEvent, denied);
     window.addEventListener("grease:retry", recheck);
+    const offline = () => {
+      window.clearTimeout(retry);
+      pending?.abort();
+      pending = undefined;
+      setState("error");
+    };
+    window.addEventListener("offline", offline);
     window.addEventListener("online", recheck);
     let active = true;
     queueMicrotask(() => {
-      if (active && current === undefined) recheck();
+      if (!active || current !== undefined) return;
+      let returning = true;
+      try {
+        returning =
+          Date.now() - Number(sessionStorage.getItem("grease.hold.return")) <
+          60000;
+      } catch {
+        /* Treat unavailable storage as a passive visit. */
+      }
+      void check(true, false, returning);
     });
     return () => {
       active = false;
@@ -289,10 +385,32 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("pageshow", restore);
       window.removeEventListener(checkSessionEvent, denied);
       window.removeEventListener("grease:retry", recheck);
+      window.removeEventListener("offline", offline);
       window.removeEventListener("online", recheck);
     };
   }, []);
   if (state === "login") {
+    if (awaitingLogin)
+      return (
+        <section role="status">
+          <p>
+            登入已失效，未送出的案件暫留在這個分頁。請另開分頁登入，再回來確認。
+          </p>
+          <a
+            className="button primary"
+            href="/api/auth/jenfu-sso/start?returnTo=%2Fcases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            另開分頁登入
+          </a>
+          <button
+            onClick={() => window.dispatchEvent(new Event("grease:retry"))}
+          >
+            已登入，重新確認
+          </button>
+        </section>
+      );
     const destination = encodeURIComponent(window.location.pathname);
     return (
       <a
@@ -305,6 +423,9 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   }
   return (
     <>
+      {readOnly && state === "ready" && (
+        <aside role="status">目前僅開放查詢，暫停儲存。請保留本頁。</aside>
+      )}
       {schedule && state === "ready" && (
         <aside role="status">
           {dismissed !== schedule.key && schedule.message}
@@ -336,10 +457,14 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         </section>
       )}
       {actor && (
-        <div key={actor.id} hidden={state !== "ready"}>
+        <div key={ownerKey(actor)} hidden={state !== "ready"}>
           {actor.caseAccess && <OperationNotice actor={actor.id} />}
           {actor.caseAccess ? (
-            children
+            <NewCaseRecovery.Provider
+              value={{ capture, restored, consumed: () => setRestored(null) }}
+            >
+              {children}
+            </NewCaseRecovery.Provider>
           ) : (
             <p role="status">需要油脂截留器應用資格才能處理案件。</p>
           )}

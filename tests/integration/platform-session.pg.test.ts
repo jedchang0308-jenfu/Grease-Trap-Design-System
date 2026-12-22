@@ -874,6 +874,60 @@ it.skipIf(!url)(
 );
 
 it.skipIf(!url)(
+  "A12 status, identity and case reads never move a finite grant boundary",
+  async () => {
+    const grant = await pool.query(
+      "UPDATE orgmaster_contract.fixture_grants SET valid_until=clock_timestamp()+interval '3 seconds' WHERE principal_id='bob' RETURNING valid_until",
+    );
+    try {
+      const actor = await login("B" + opaque().slice(1));
+      expect(actor.to).toBe("/cases");
+      const headers = { cookie: actor.cookie!, "X-Jenfu-Session-Probe": "1" };
+      const deadline = grant.rows[0].valid_until.getTime();
+      for (const expired of [false, false, true]) {
+        if (expired)
+          await pool.query(
+            "SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp())))+0.02)",
+            [grant.rows[0].valid_until],
+          );
+        for (const path of [
+          "/api/service-status",
+          "/api/auth/session",
+          "/api/cases?view=summary-v1",
+        ]) {
+          const response = await fetchApp(path, { headers });
+          expect(response.headers.has("set-cookie")).toBe(false);
+          expect(response.status).toBe(
+            expired && path !== "/api/service-status" ? 401 : 200,
+          );
+          if (path === "/api/auth/session" && !expired)
+            expect(Date.parse((await response.json()).session.expiresAt)).toBe(
+              deadline,
+            );
+          else await response.arrayBuffer();
+        }
+      }
+    } finally {
+      await pool.query(
+        "UPDATE orgmaster_contract.fixture_grants SET valid_until=null WHERE principal_id='bob'",
+      );
+    }
+  },
+  15000,
+);
+
+async function passiveReads(origin: string, cookie: string) {
+  for (const path of ["/api/auth/session", "/api/cases?view=summary-v1"]) {
+    const response = await fetch(origin + path, {
+      headers: { cookie, "X-Jenfu-Session-Probe": "1" },
+    });
+    expect(response.status).toBe(200);
+    expect.soft(response.headers.has("set-cookie"), path).toBe(false);
+    await response.arrayBuffer();
+  }
+}
+
+it.skipIf(!url)(
   "keeps local sessions without a time expiry while preserving assignment deadlines and revocation",
   async () => {
     const standaloneConfig: SsoConfig = {
@@ -924,6 +978,7 @@ it.skipIf(!url)(
         { headers: { cookie: standaloneToken } },
       );
       expect(standaloneSession.status).toBe(200);
+      await passiveReads(standaloneConfig.appOrigin, standaloneToken);
       expect(standaloneSession.headers.get("set-cookie")).toMatch(
         /Max-Age=34560000/i,
       );
@@ -1141,6 +1196,7 @@ it.skipIf(!url)(
         { headers: { cookie: jointCookie } },
       );
       expect(jointSession.status).toBe(200);
+      await passiveReads(integratedConfig.appOrigin, jointCookie);
       expect(await jointSession.json()).toMatchObject({
         session: {
           expiresAt: null,
