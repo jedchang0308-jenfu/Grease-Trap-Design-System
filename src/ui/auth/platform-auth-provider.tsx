@@ -1,6 +1,8 @@
 import { fromPlatformLaunch, requestPlatformLogout } from "./platformLogout";
 import { OperationNotice } from "./operation-notice";
-import { useEffect, useState, type ReactNode } from "react";
+import { NewCaseRecovery } from "./new-case-recovery";
+import type { NewCaseDraft } from "../cases/new-case-wizard";
+import { useEffect, useState, useRef, type ReactNode } from "react";
 import {
   bindPlatformActor,
   holdWrites,
@@ -15,6 +17,8 @@ import {
 interface Actor {
   id: string;
   displayName: string;
+  issuer?: string | null;
+  source?: string;
   caseAccess: boolean;
   expiresAt: string | null;
 }
@@ -23,6 +27,9 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<"loading" | "ready" | "login" | "error">(
     "loading",
   );
+  const capture = useRef<NewCaseDraft | null>(null);
+  const [restored, setRestored] = useState<NewCaseDraft | null>(null);
+  const [awaitingLogin, setAwaitingLogin] = useState(false);
   const [standalone, setStandalone] = useState(false);
   const [actor, setActor] = useState<Actor | null>(null);
   const [readOnly, setReadOnly] = useState(false);
@@ -126,6 +133,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     let current: Actor | null | undefined;
+    let saved: { owner: Actor; draft: NewCaseDraft } | undefined;
     let pending: AbortController | undefined;
     let expiry: number | undefined;
     let retry: number | undefined;
@@ -215,6 +223,20 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           );
           return;
         }
+        if (
+          saved &&
+          next &&
+          (next.id !== saved.owner.id ||
+            next.displayName !== saved.owner.displayName ||
+            next.source !== saved.owner.source ||
+            next.issuer !== saved.owner.issuer ||
+            !next.caseAccess ||
+            standaloneLogin ||
+            window.location.pathname !== "/cases/new")
+        ) {
+          saved = undefined;
+          setAwaitingLogin(false);
+        }
         if (next && generation) resumeWrites(generation, proof);
         const partial =
           !!generation &&
@@ -231,6 +253,21 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           }
           throw new Error("STATUS_NOT_READY");
         }
+        if (
+          !next &&
+          current &&
+          !standaloneLogin &&
+          current.caseAccess &&
+          current.expiresAt &&
+          Date.parse(current.expiresAt) <= Date.now() &&
+          capture.current &&
+          window.location.pathname === "/cases/new"
+        ) {
+          saved = { owner: current, draft: capture.current };
+        }
+        setRestored(next && saved ? saved.draft : null);
+        if (next) saved = undefined;
+        setAwaitingLogin(Boolean(saved));
         const same =
           current &&
           next &&
@@ -280,6 +317,10 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     }
     if (channel)
       channel.onmessage = (event) => {
+        if (saved && event.data !== saved.owner.id) {
+          saved = undefined;
+          setAwaitingLogin(false);
+        }
         if (current !== undefined && event.data !== (current?.id ?? null)) {
           hide();
           recheck();
@@ -340,6 +381,27 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   if (state === "login") {
+    if (awaitingLogin)
+      return (
+        <section role="status">
+          <p>
+            登入已失效，未送出的案件暫留在這個分頁。請另開分頁登入，再回來確認。
+          </p>
+          <a
+            className="button primary"
+            href="/api/auth/jenfu-sso/start?returnTo=%2Fcases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            另開分頁登入
+          </a>
+          <button
+            onClick={() => window.dispatchEvent(new Event("grease:retry"))}
+          >
+            已登入，重新確認
+          </button>
+        </section>
+      );
     const destination = encodeURIComponent(window.location.pathname);
     return (
       <a
@@ -389,7 +451,11 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         <div key={actor.id} hidden={state !== "ready"}>
           {actor.caseAccess && <OperationNotice actor={actor.id} />}
           {actor.caseAccess ? (
-            children
+            <NewCaseRecovery.Provider
+              value={{ capture, restored, consumed: () => setRestored(null) }}
+            >
+              {children}
+            </NewCaseRecovery.Provider>
           ) : (
             <p role="status">需要油脂截留器應用資格才能處理案件。</p>
           )}

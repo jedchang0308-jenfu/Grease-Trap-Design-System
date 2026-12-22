@@ -1,4 +1,11 @@
-import { FormEvent, useEffect, useState } from "react";
+import { NewCaseRecovery } from "../auth/new-case-recovery";
+import {
+  FormEvent,
+  useEffect,
+  useState,
+  useContext,
+  useLayoutEffect,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { createCase } from "@/application/cases/repository";
 import { createCaseSchema } from "@/application/cases/schemas";
@@ -30,23 +37,53 @@ const modes = [
   ["DUAL_COMPARISON", calculationModeDisplay.DUAL_COMPARISON.label],
 ] as const;
 
+export interface NewCaseDraft {
+  step: number;
+  taskCode: (typeof tasks)[number][0];
+  mode: (typeof modes)[number][0];
+  metadata: {
+    customer: string;
+    location: string;
+    title: string;
+    purpose: string;
+    evidenceSource: string;
+  };
+}
+
 export function NewCaseWizard() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(1);
-  const [taskCode, setTaskCode] = useState<(typeof tasks)[number][0]>(
-    "T02_DINERS_TO_DESIGN",
+  const recovery = useContext(NewCaseRecovery);
+  const restored = recovery?.restored;
+  const [step, setStep] = useState(restored?.step ?? 1);
+  const [taskCode, setTaskCode] = useState<NewCaseDraft["taskCode"]>(
+    restored?.taskCode ?? "T02_DINERS_TO_DESIGN",
   );
-  const [mode, setMode] = useState<(typeof modes)[number][0]>("CURRENT_QG");
-  const [metadata, setMetadata] = useState({
-    customer: "",
-    location: "",
-    title: "",
-    purpose: "",
-    evidenceSource: "",
-  });
+  const [mode, setMode] = useState<NewCaseDraft["mode"]>(
+    restored?.mode ?? "CURRENT_QG",
+  );
+  const [metadata, setMetadata] = useState(
+    restored?.metadata ?? {
+      customer: "",
+      location: "",
+      title: "",
+      purpose: "",
+      evidenceSource: "",
+    },
+  );
   const [hydrated, setHydrated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<UiProblem | null>(null);
+  useLayoutEffect(() => {
+    if (!recovery) return;
+    if (restored) recovery.consumed();
+    recovery.capture.current =
+      submitting || problem || step === 1
+        ? null
+        : { step, taskCode, mode, metadata };
+    return () => {
+      recovery.capture.current = null;
+    };
+  }, [recovery, restored, step, taskCode, mode, metadata, submitting, problem]);
   const availableModes =
     taskCode === "T06_EFFECTIVE_VOLUME_TO_FLOW"
       ? modes.filter(([value]) => value === "LEGACY_QV")

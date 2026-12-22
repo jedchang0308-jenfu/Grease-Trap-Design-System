@@ -16,7 +16,8 @@ function pairedPortal() {
 // Failures, bookmarks and account selection retain the native interactive path.
 export function fromPlatformLaunch() {
   const portal = pairedPortal();
-  if (!portal || !document.referrer) return false;
+  if (!portal || !document.referrer || window.location.pathname === "/login")
+    return false;
   const params = new URLSearchParams(window.location.search);
   if (
     ["reason", "auth_error", "error", "code", "state", "claim", "capture"].some(
