@@ -28,6 +28,7 @@ test("stale assets preserve the URL and offer a manual recovery without login", 
         });
         const errors = [],
           unexpected = [];
+        let phase = "ready";
         let failed = 0,
           documents = 0;
         page.on("pageerror", (e) => errors.push(e.name));
@@ -50,11 +51,17 @@ test("stale assets preserve the URL and offer a manual recovery without login", 
                 },
               },
             });
+          if (p === "/api/service-status" && phase === "maintenance")
+            return r.fulfill({
+              status: 503,
+              contentType: "text/plain",
+              body: "系統維護中，請稍後再試。",
+            });
           if (p === "/api/service-status")
             return r.fulfill({
               json: {
-                state: "ready",
-                scope: "all",
+                state: phase,
+                scope: phase === "degraded" ? "writes" : "all",
                 version: 1,
                 eventId: "test",
                 updatedAt: new Date().toISOString(),
@@ -119,6 +126,31 @@ test("stale assets preserve the URL and offer a manual recovery without login", 
               .waitFor({ timeout: 3500 });
             assert.equal(page.url(), url);
             assert.equal(documents, 2);
+            if (chunk === "index") {
+              page.setDefaultTimeout(4500);
+              const task = page.locator('input[name="task"]').last();
+              await task.check();
+              const signal = async (name) => {
+                phase = name;
+                await page.evaluate(() =>
+                  window.dispatchEvent(new Event("online")),
+                );
+              };
+              await signal("maintenance");
+              await page.getByText(/系統更新中，恢復後/).waitFor();
+              assert.equal(await task.isVisible(), false);
+              await signal("degraded");
+              const notice = page.getByText(/目前僅開放查詢/);
+              await notice.waitFor();
+              assert.ok(await task.isChecked());
+              await signal("ready");
+              await notice.waitFor({ state: "detached" });
+              await task.waitFor();
+              assert.ok(await task.isChecked());
+              assert.equal(documents, 2);
+              assert.deepEqual(unexpected, []);
+              assert.deepEqual(errors, []);
+            }
           }
         } finally {
           await page.close();

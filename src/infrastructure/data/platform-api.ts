@@ -8,21 +8,27 @@ export const pendingHold = () =>
 export function holdWrites() {
   ++holdGeneration;
 }
-export function resumeWrites(generation: number) {
-  if (generation === holdGeneration) released = generation;
+export function resumeWrites(
+  generation: number,
+  proof: unknown,
+  now = Date.now(),
+) {
+  if (generation === holdGeneration && readyForWrites(200, proof, now))
+    released = generation;
 }
-export function readyForWrites(
+export function validServicePhase(
   status: number,
   data: unknown,
   now = Date.now(),
+  writesOnly = false,
 ) {
   if (!data || typeof data !== "object") return false;
   const d = data as Record<string, unknown>;
   return (
     status === 200 &&
     d.version === 1 &&
-    d.scope === "all" &&
-    d.state === "ready" &&
+    d.scope === (writesOnly ? "writes" : "all") &&
+    d.state === (writesOnly ? "degraded" : "ready") &&
     typeof d.eventId === "string" &&
     !!d.eventId.trim() &&
     typeof d.updatedAt === "string" &&
@@ -31,6 +37,13 @@ export function readyForWrites(
     Date.parse(d.updatedAt) < Date.parse(d.expiresAt) &&
     Date.parse(d.expiresAt) > now
   );
+}
+export function readyForWrites(
+  status: number,
+  data: unknown,
+  now = Date.now(),
+) {
+  return validServicePhase(status, data, now);
 }
 export function bindPlatformActor(id: string) {
   actorHeader = encodeURIComponent(id);
@@ -128,9 +141,10 @@ export async function platformRequest<T>(
         raw.trim() === "系統維護中，請稍後再試。" ||
         (payload as { code?: string } | undefined)?.code ===
           "SERVICE_MAINTENANCE"
-      )
+      ) {
         holdWrites();
-      window.dispatchEvent(new Event(checkSessionEvent));
+        window.dispatchEvent(new Event(checkSessionEvent));
+      }
     }
     if (!payload || typeof payload !== "object" || response.status >= 500) {
       const maintenance =

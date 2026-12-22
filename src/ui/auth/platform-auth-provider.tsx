@@ -6,6 +6,7 @@ import {
   holdWrites,
   pendingHold,
   readyForWrites,
+  validServicePhase,
   resumeWrites,
   checkSessionEvent,
   refreshListEvent,
@@ -24,6 +25,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   );
   const [standalone, setStandalone] = useState(false);
   const [actor, setActor] = useState<Actor | null>(null);
+  const [readOnly, setReadOnly] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
   const [schedule, setSchedule] = useState<{ key: string; message: string }>();
   const [dismissed, setDismissed] = useState("");
@@ -42,7 +44,11 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           redirect: "error",
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
         });
-        const data = await response.json();
+        const raw = await response.text();
+        const data =
+          response.status === 503 && raw.trim() === "系統維護中，請稍後再試。"
+            ? { code: "SERVICE_MAINTENANCE" }
+            : JSON.parse(raw);
         if (request.signal.aborted) return;
         if (response.status === 503 && data.code === "SERVICE_MAINTENANCE") {
           setSchedule(undefined);
@@ -60,8 +66,16 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           !(Date.parse(data.expiresAt) > Date.now())
         )
           return;
-        if (data.state === "ready" && data.scope === "all")
+        if (validServicePhase(response.status, data, Date.now(), true)) {
           setSchedule(undefined);
+          holdWrites();
+          window.dispatchEvent(new Event(checkSessionEvent));
+          return;
+        }
+        if (readyForWrites(response.status, data)) {
+          setSchedule(undefined);
+          if (pendingHold()) window.dispatchEvent(new Event(checkSessionEvent));
+        }
         if (
           data.state === "scheduled" &&
           ["all", "writes"].includes(data.scope) &&
@@ -127,7 +141,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
       let holding = false;
       try {
         const generation = pendingHold();
-        let ready = false;
+        let proof: unknown;
         if (generation) {
           try {
             const status = await fetch("/api/service-status", {
@@ -139,10 +153,12 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
                 AbortSignal.timeout(8000),
               ]),
             });
-            ready =
+            if (
+              status.status === 200 &&
               status.headers.get("content-type")?.split(";")[0] ===
-                "application/json" &&
-              readyForWrites(status.status, await status.json());
+                "application/json"
+            )
+              proof = await status.json();
           } catch {
             /* Still check for authoritative revocation. */
           }
@@ -197,8 +213,12 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
           );
           return;
         }
-        if (next && ready) resumeWrites(generation);
-        if (next && pendingHold()) {
+        if (next && generation) resumeWrites(generation, proof);
+        const partial =
+          !!generation &&
+          pendingHold() === generation &&
+          validServicePhase(200, proof, Date.now(), true);
+        if (next && pendingHold() && !partial) {
           if (
             current &&
             (current.id !== next.id || current.caseAccess !== next.caseAccess)
@@ -219,6 +239,7 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         current = next;
         bindPlatformActor(next?.id ?? "");
         setActor(next);
+        setReadOnly(partial);
         setMaintenance(false);
         setStandalone(standaloneLogin);
         setState(next ? "ready" : "login");
@@ -329,6 +350,9 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
   }
   return (
     <>
+      {readOnly && state === "ready" && (
+        <aside role="status">目前僅開放查詢，暫停儲存。請保留本頁。</aside>
+      )}
       {schedule && state === "ready" && (
         <aside role="status">
           {dismissed !== schedule.key && schedule.message}
