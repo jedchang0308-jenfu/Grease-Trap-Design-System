@@ -1,5 +1,7 @@
 # DEV 任務總表｜油脂截留器雙軌計算系統
 
+- DEV-038 預告收起與延期提醒沿用 [#32 發布結果](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/32#issuecomment-7924014948) 的 26d2745e72e8 與相同 Job 摘要。使用 `scheduleReleasePlanner(commit, digest)` 依原流程只核對七筆、不執行遷移。收起只對該次預告生效，不會消除停寫提示。
+
 - [正式七筆基線](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/31#issuecomment-7923147149) 為 f499f505e80d。後續時差修正以 clockReleasePlanner 綁定現役程式與 Job，原步驟排空後只允許 bind、inspect，禁止再次遷移。七筆都符合才可進候選。狀態更新時間容忍裝置慢兩秒，不放寬到期。
 
 - **DEV-038｜發布時保留案件工作**　承接 [JENFU/DEV-025](https://github.com/jedchang0308-jenfu/Jenfu-Platform/pull/388)。[本站 PR](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/29) 加入狀態、預告、原分頁恢復及案件命令查回。隔離三站由未指派開始，驗證指派後進入、503 保留草稿、單次建案重開、撤權與全域登出後皆拒絕。正式待驗。

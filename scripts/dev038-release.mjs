@@ -586,6 +586,16 @@ export function clockReleasePlanner(commit, digest) {
   return noticeRelease(commit, digest, released, released.image, false);
 }
 
+export function scheduleReleasePlanner(commit, digest) {
+  const base = {
+    candidate: site + "-app-26d2745e72e8",
+    image:
+      repo + "35d34fcb2ee23ee0d59440f79d966b76e6b9ca0e66f2c85cf15f7ea71ec5787f",
+  };
+  assert.notEqual(repo + digest.slice(7), released.image, "historical image");
+  return noticeRelease(commit, digest, base, base.image, false);
+}
+
 function noticeRelease(commit, digest, base, previousJob, migration) {
   assert(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit), "source");
   assert(
