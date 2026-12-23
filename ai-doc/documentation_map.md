@@ -1,5 +1,7 @@
 # 文件地圖｜油脂截留器雙軌計算系統
 
+- [DEV-039 任務](dev_task.md#acceptance-dev-039) · [共用案件、報告與登入驗收](specs/SPEC-039-case-acceptance.md) · [共同驗收規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#risk-based-acceptance)
+
 文件狀態：`Static Spark Production Deployed；DEV-037 原選值依據及本輪報告 A／B 對照表與美化預覽工具列已部署；正式資產與路由 smoke 通過，指定案件 ID 在正式站不存在，資料載入後 UI QC 待有效案件（CSS 隔離版面檢視：桌機卡片 75px，對照原標記區減少約 71%，1024／390px 無水平溢出）；DEV-036 用餐區面積雙欄與選擇性同步已實作／本次 UI QC 待補；DEV-035 查表說明整合覆蓋視窗已實作／本次 UI QC 待補；DEV-034 A／B 用水量表入口整合已實作／本次 UI QC 待補；DEV-033 雙算法比較介面本機 UI 驗證通過；DEV-031 本機埠衝突復原已驗證`
 
 權威版本：`4.31`
