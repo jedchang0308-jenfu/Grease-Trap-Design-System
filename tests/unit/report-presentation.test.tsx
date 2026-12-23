@@ -8,7 +8,10 @@ import {
 import type { SnapshotRun } from "@/domain/report/types";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DesignResultsTable } from "@/ui/components/design-results-table";
 
+// report-presentation
 function run(track: "CURRENT_QG" | "LEGACY_QV"): SnapshotRun {
   return {
     id: track,
@@ -226,5 +229,32 @@ describe("report font assets", () => {
       files.filter((file) => file.endsWith(".woff2")).length,
     ).toBeGreaterThan(100);
     expect(license).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  });
+});
+
+// design-results-table
+describe("DesignResultsTable", () => {
+  it("uses the report result model and unified comparison units", () => {
+    const html = renderToStaticMarkup(
+      <DesignResultsTable
+        mode="DUAL_COMPARISON"
+        runs={[
+          {
+            track: "CURRENT_QG",
+            adopted: { qLpm: "21.9", gKg: "2.8" },
+          },
+          {
+            track: "LEGACY_QV",
+            adopted: { qLph: "900", effectiveVolumeL: "150" },
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain('aria-label="本次設計結果"');
+    expect(html).toContain("計算流量 Q");
+    expect(html).toContain('15</strong><span class="design-result-unit">L/min');
+    expect(html).toContain("此算法未直接計算");
+    expect(html).not.toContain("900</strong>");
   });
 });
