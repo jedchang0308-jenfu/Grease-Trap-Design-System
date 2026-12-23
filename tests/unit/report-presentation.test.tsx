@@ -6,7 +6,12 @@ import {
   formulaValues,
 } from "@/domain/report/presentation";
 import type { SnapshotRun } from "@/domain/report/types";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DesignResultsTable } from "@/ui/components/design-results-table";
 
+// report-presentation
 function run(track: "CURRENT_QG" | "LEGACY_QV"): SnapshotRun {
   return {
     id: track,
@@ -203,5 +208,53 @@ describe("report presentation model", () => {
       label: "計算流量 Q",
       cells: { LEGACY_QV: { state: "VALUE", value: "50", unit: "L/min" } },
     });
+  });
+});
+
+const reportFontRoot = path.resolve("public", "report-fonts");
+
+describe("report font assets", () => {
+  it("prepares the bundled Traditional Chinese variable font and its license", async () => {
+    const [css, license, files] = await Promise.all([
+      readFile(path.join(reportFontRoot, "report-font.css"), "utf8"),
+      readFile(path.join(reportFontRoot, "LICENSE.txt"), "utf8"),
+      readdir(path.join(reportFontRoot, "files")),
+    ]);
+
+    expect(css).toContain("font-family: 'Jenfu Report Sans'");
+    expect(css).toContain("font-display: block");
+    expect(css).toContain("unicode-range:");
+    expect(css).not.toContain("font-display: swap");
+    expect(
+      files.filter((file) => file.endsWith(".woff2")).length,
+    ).toBeGreaterThan(100);
+    expect(license).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  });
+});
+
+// design-results-table
+describe("DesignResultsTable", () => {
+  it("uses the report result model and unified comparison units", () => {
+    const html = renderToStaticMarkup(
+      <DesignResultsTable
+        mode="DUAL_COMPARISON"
+        runs={[
+          {
+            track: "CURRENT_QG",
+            adopted: { qLpm: "21.9", gKg: "2.8" },
+          },
+          {
+            track: "LEGACY_QV",
+            adopted: { qLph: "900", effectiveVolumeL: "150" },
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain('aria-label="本次設計結果"');
+    expect(html).toContain("計算流量 Q");
+    expect(html).toContain('15</strong><span class="design-result-unit">L/min');
+    expect(html).toContain("此算法未直接計算");
+    expect(html).not.toContain("900</strong>");
   });
 });
