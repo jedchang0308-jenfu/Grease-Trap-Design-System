@@ -16,3 +16,7 @@
 
 - P1 將上述案例接到現有隔離驗證。計算或報告變更核對原輸入與結果，SSO、資格、檔案或雲端路由變更另以本人走非正式站。依[既有發布流程](../../scripts/dev038-release.mjs) 分列服務映像、靜態資產版本、回呼及設定。靜態產物使用其原生雜湊與路由核對，重建則補驗快取、直連及舊版回復。
 - P2 以報告排版和案件資格兩種變更核對選測。回傳兩人共用結果、拒絕後版本和資產／服務對應，沒有受測的外部或 AI 正向能力不列為已通過。
+
+## 固定測試帳號驗收（待驗）
+
+依 [Platform 五帳號共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#fixed-test-accounts) 與 DEV-026 交接。P1 依 DEV-075 資格，TEST-01、03 具資格時可共用同案，TEST-04 及已撤權 TEST-05 不得讀取或匯出。不得增加建立者限制或 AI 能力。 回報版本、環境、代號、成功與拒絕及回收結果。正式身分未證隔離不啟用。

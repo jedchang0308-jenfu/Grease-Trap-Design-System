@@ -881,3 +881,5 @@ Stop conditions：
 | DEV-018～020 | Firebase 過渡架構與一人作業；現已由 DEV-021 取代 runtime 部分 |
 
 歷史實作細節由 git baseline 與 ADR 決策鏈保存，不得將已取代的 server、session、Storage 或正式核發流程當成 active contract。
+
+[DEV-039 固定帳號驗收](specs/SPEC-039-case-acceptance.md#固定測試帳號驗收待驗) · Platform DEV-026，P1 接續，尚待實測。
