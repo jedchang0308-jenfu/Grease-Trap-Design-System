@@ -225,7 +225,12 @@ async function publicChecks(get, base, maintenance) {
       headers = response.headers;
     assert(
       !response.redirected && response.status === status,
-      "public status " + path + " expected " + status + " got " + response.status,
+      "public status " +
+        path +
+        " expected " +
+        status +
+        " got " +
+        response.status,
     );
     if (maintenance) {
       assert(
@@ -386,14 +391,32 @@ function inventory(
 
 // GET-only transport. Read every page, then recheck resource versions before planning.
 export async function readInventory(request) {
-  const get = async path => {
-    const kind = path.split('?')[0].split('/').at(-1);
-    const target = path === serviceName ? 'service' : path === jobName ? 'job' : kind;
-    try { return await request(path); }
-    catch (error) {
-      const status = Number(error?.status ?? error?.response?.status ?? error?.code);
-      const hint = status === 401 ? 'refresh login' : status === 403 ? 'check IAM' : 'verify provider before retry';
-      throw new Error('Grease inventory '+target+' GET '+(Number.isInteger(status) && status>=400 && status<600 ? status : 'unknown')+': '+hint);
+  const get = async (path) => {
+    const kind = path.split("?")[0].split("/").at(-1);
+    const target =
+      path === serviceName ? "service" : path === jobName ? "job" : kind;
+    try {
+      return await request(path);
+    } catch (error) {
+      const status = Number(
+        error?.status ?? error?.response?.status ?? error?.code,
+      );
+      const hint =
+        status === 401
+          ? "refresh login"
+          : status === 403
+            ? "check IAM"
+            : "verify provider before retry";
+      throw new Error(
+        "Grease inventory " +
+          target +
+          " GET " +
+          (Number.isInteger(status) && status >= 400 && status < 600
+            ? status
+            : "unknown") +
+          ": " +
+          hint,
+      );
     }
   };
   const service = await get(serviceName),
@@ -403,7 +426,7 @@ export async function readInventory(request) {
     const seen = new Set();
     let token;
     do {
-      assert(!seen.has(token), "inventory page repeated: "+kind);
+      assert(!seen.has(token), "inventory page repeated: " + kind);
       seen.add(token);
       const page = await get(
         resource +
@@ -412,7 +435,7 @@ export async function readInventory(request) {
           "?pageSize=100" +
           (token ? "&pageToken=" + encodeURIComponent(token) : ""),
       );
-      assert(!page.unreachable?.length, "incomplete page: "+kind);
+      assert(!page.unreachable?.length, "incomplete page: " + kind);
       rows.push(...(page[kind] ?? []));
       token = page.nextPageToken;
     } while (token);

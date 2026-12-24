@@ -730,13 +730,21 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   assert.deepEqual(await release("verify-original", s), prev);
 });
 
-test('inventory fails closed with a safe target and no request replay',async()=>{
-  let n=0;
-  await assert.rejects(readInventory(async()=>{n++;throw Object.assign(Error('private'),{status:403});}),
-    {message:'Grease inventory service GET 403: check IAM'});
-  assert.equal(n,1);
+test("inventory fails closed with a safe target and no request replay", async () => {
+  let n = 0;
+  await assert.rejects(
+    readInventory(async () => {
+      n++;
+      throw Object.assign(Error("private"), { status: 403 });
+    }),
+    { message: "Grease inventory service GET 403: check IAM" },
+  );
+  assert.equal(n, 1);
 });
 
-test('inventory stops on incomplete pagination before planning',async()=>{
-  await assert.rejects(readInventory(async()=>({nextPageToken:'loop'})),/inventory page repeated: revisions/);
+test("inventory stops on incomplete pagination before planning", async () => {
+  await assert.rejects(
+    readInventory(async () => ({ nextPageToken: "loop" })),
+    /inventory page repeated: revisions/,
+  );
 });
