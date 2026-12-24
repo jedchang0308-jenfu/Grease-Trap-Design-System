@@ -225,7 +225,12 @@ async function publicChecks(get, base, maintenance) {
       headers = response.headers;
     assert(
       !response.redirected && response.status === status,
-      "public status " + path,
+      "public status " +
+        path +
+        " expected " +
+        status +
+        " got " +
+        response.status,
     );
     if (maintenance) {
       assert(
@@ -385,13 +390,44 @@ function inventory(
 }
 
 // GET-only transport. Read every page, then recheck resource versions before planning.
-export async function readInventory(get) {
+export async function readInventory(request) {
+  const get = async (path) => {
+    const kind = path.split("?")[0].split("/").at(-1);
+    const target =
+      path === serviceName ? "service" : path === jobName ? "job" : kind;
+    try {
+      return await request(path);
+    } catch (error) {
+      const status = Number(
+        error?.status ?? error?.response?.status ?? error?.code,
+      );
+      const hint =
+        status === 401
+          ? "refresh login"
+          : status === 403
+            ? "check IAM"
+            : "verify provider before retry";
+      throw new Error(
+        "Grease inventory " +
+          target +
+          " GET " +
+          (Number.isInteger(status) && status >= 400 && status < 600
+            ? status
+            : "unknown") +
+          ": " +
+          hint,
+      );
+    }
+  };
   const service = await get(serviceName),
     job = await get(jobName);
   async function collect(resource, kind) {
     const rows = [];
+    const seen = new Set();
     let token;
     do {
+      assert(!seen.has(token), "inventory page repeated: " + kind);
+      seen.add(token);
       const page = await get(
         resource +
           "/" +
@@ -399,7 +435,7 @@ export async function readInventory(get) {
           "?pageSize=100" +
           (token ? "&pageToken=" + encodeURIComponent(token) : ""),
       );
-      assert(!page.unreachable?.length, "incomplete page");
+      assert(!page.unreachable?.length, "incomplete page: " + kind);
       rows.push(...(page[kind] ?? []));
       token = page.nextPageToken;
     } while (token);
@@ -724,10 +760,22 @@ function noticeRelease(commit, digest, base, previousJob, migration) {
   };
 }
 
+// Every planned mutation first requires the same fresh, complete inventory.
+export function releasePreflight(snapshot, profile) {
+  assert(
+    snapshot && snapshot.service && snapshot.job,
+    "release preflight requires service and job",
+  );
+  return inventory(snapshot, profile);
+}
+
 async function plan(profile, step, snapshot, logs, publicGet) {
   const { old, hold, candidate, activeImage, image } = profile;
   const { service, job } = snapshot;
-  const { single, paired, all, live, serving } = inventory(snapshot, profile);
+  const { single, paired, all, live, serving } = releasePreflight(
+    snapshot,
+    profile,
+  );
   const patch = (traffic, template) => ({
     method: "PATCH",
     resource:
