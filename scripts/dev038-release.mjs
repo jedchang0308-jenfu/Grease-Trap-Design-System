@@ -760,10 +760,16 @@ function noticeRelease(commit, digest, base, previousJob, migration) {
   };
 }
 
+// Every planned mutation first requires the same fresh, complete inventory.
+export function releasePreflight(snapshot, profile) {
+  assert(snapshot && snapshot.service && snapshot.job, "release preflight requires service and job");
+  return inventory(snapshot, profile);
+}
+
 async function plan(profile, step, snapshot, logs, publicGet) {
   const { old, hold, candidate, activeImage, image } = profile;
   const { service, job } = snapshot;
-  const { single, paired, all, live, serving } = inventory(snapshot, profile);
+  const { single, paired, all, live, serving } = releasePreflight(snapshot, profile);
   const patch = (traffic, template) => ({
     method: "PATCH",
     resource:
