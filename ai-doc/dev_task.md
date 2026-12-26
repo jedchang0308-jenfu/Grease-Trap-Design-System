@@ -2,7 +2,7 @@
 
 <a id="acceptance-dev-039"></a>
 
-- **DEV-039 · 待實作與驗證**　[共用案件、報告與登入驗收](specs/SPEC-039-case-acceptance.md)。先驗兩位合格同仁共用與失效權限拒絕。相依及驗收見 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#owners)。
+- **DEV-039 · [按需驗收](specs/SPEC-039-case-acceptance.md#on-demand-ai)**　[共用案件、報告與登入驗收](specs/SPEC-039-case-acceptance.md)。先驗兩位合格同仁共用與失效權限拒絕。相依及驗收見 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#owners)。
 
 - DEV-038 預告收起與延期提醒沿用 [#32 發布結果](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/32#issuecomment-7924014948) 的 26d2745e72e8 與相同 Job 摘要。使用 `scheduleReleasePlanner(commit, digest)` 依原流程只核對七筆、不執行遷移。收起只對該次預告生效，不會消除停寫提示。
 
