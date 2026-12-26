@@ -4,6 +4,15 @@
 
 **責任**　油脂截留器依 [DEV-038／SPEC-004](SPEC-004-jenfu-platform-onboarding.md) 的單一使用資格與 [Session](../../server/auth/session.ts) 判定。保留合格同仁共用案件，建立者只供追溯。沒有本站授權的外部人員及未接 AI 能力僅驗拒絕，不因本案開通。
 
+<a id="on-demand-ai"></a>
+### 2026-12-26　共用案件按需驗收
+
+依 [Platform DEV-023 按需判定](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-023-unified-ai-access.md#on-demand-ai) 及 [AI 與真人同進同出](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#ai-follows-human)。本輪為核定工作，未舉證項維持待驗。
+
+僅在共同登入行為受影響時，以兩位合格同仁驗共用案件及報告，無資格或撤權後拒絕，重新登入不恢復撤銷前的舊憑證。
+
+外部看板授權不能取得案件或報告，AI 工具清單不暴露未接入能力。維持原生共用資格。本輪交付文件及相關回歸，不新增入口或因文件重新部署。
+
 ## P0 · 原生正反案例
 
 先備隔離案件、輸入條件、已知計算結果及報告版本。兩位有資格員工、無資格員工及已撤權者接 OrgMaster DEV-075 及 Platform 後，從 Portal、書籤、案件深連結與報告預覽進入。
