@@ -33,3 +33,8 @@
 ## 2026-12-26 按需換證隔離驗收
 
 本站 e1e3b1d，Platform da00f868、OrgMaster 9d8fdfa3。dev026-local-regression.mjs 本站 14 項全數通過。單元測試 99 項通過。另以全新本機 PostgreSQL 18、PLATFORM_BROWSER_TEST=true 執行 platform-cases.pg 與 platform-session.pg，15/15，涵蓋雙人共用、報告、舊工作階段失效與原生登出。叢集已停並移除。合成同仁不等於指定 STG 員工，未增加 AI 入口。
+
+
+## [角色單次發布與驗收](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#role-authority)
+
+維持單一使用資格與合格同仁共用案件。驗撤權拒絕及未支援工具不暴露，不引入角色目錄。
