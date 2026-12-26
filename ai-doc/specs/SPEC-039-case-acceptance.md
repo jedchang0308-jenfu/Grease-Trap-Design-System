@@ -29,3 +29,7 @@
 ## 固定測試帳號驗收（待驗）
 
 依 [Platform 五帳號共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#fixed-test-accounts) 與 DEV-026 交接。P1 依 DEV-075 資格，TEST-01、03 具資格時可共用同案，TEST-04 及已撤權 TEST-05 不得讀取或匯出。不得增加建立者限制或 AI 能力。 回報版本、環境、代號、成功與拒絕及回收結果。正式身分未證隔離不啟用。
+
+## 2026-12-26 按需換證隔離驗收
+
+本站 e1e3b1d，Platform da00f868、OrgMaster 9d8fdfa3。dev026-local-regression.mjs 本站 14 項全數通過。單元測試 99 項通過。另以全新本機 PostgreSQL 18、PLATFORM_BROWSER_TEST=true 執行 platform-cases.pg 與 platform-session.pg，15/15，涵蓋雙人共用、報告、舊工作階段失效與原生登出。叢集已停並移除。合成同仁不等於指定 STG 員工，未增加 AI 入口。
