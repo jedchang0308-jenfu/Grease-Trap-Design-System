@@ -34,11 +34,4 @@
 - P1 將上述案例接到現有隔離驗證。計算或報告變更核對原輸入與結果，SSO、資格、檔案或雲端路由變更另以本人走非正式站。依[既有發布流程](../../scripts/dev038-release.mjs) 分列服務映像、靜態資產版本、回呼及設定。靜態產物使用其原生雜湊與路由核對，重建則補驗快取、直連及舊版回復。
 - P2 以報告排版和案件資格兩種變更核對選測。回傳兩人共用結果、拒絕後版本和資產／服務對應，沒有受測的外部或 AI 正向能力不列為已通過。
 
-<details>
-<summary>隔離換證驗收歷程</summary>
-
-## 2026-12-26 按需換證隔離驗收
-
-本站 e1e3b1d，Platform da00f868、OrgMaster 9d8fdfa3。dev026-local-regression.mjs 本站 14 項全數通過。單元測試 99 項通過。另以全新本機 PostgreSQL 18、PLATFORM_BROWSER_TEST=true 執行 platform-cases.pg 與 platform-session.pg，15/15，涵蓋雙人共用、報告、舊工作階段失效與原生登出。叢集已停並移除。合成同仁不等於指定 STG 員工，未增加 AI 入口。
-
-</details>
+[原測試版本與收據](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/blob/73cff22fe86f29529de735765162b142fb666bbf/ai-doc/specs/SPEC-039-case-acceptance.md)
