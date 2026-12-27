@@ -6,9 +6,11 @@
 
 ## 本站工作與驗收
 
-維持合格同仁共用。無關站點故障不影響既有資格。未接入的外部及 AI 能力不可發現、讀取或操作。本輪僅做文件與受影響回歸。
+**案件與報告**　以既有使用資格直接准入，不新增角色目錄。依 Platform 契約驗深連結、案件 API、報告及舊匯出網址。登入失效或無法確認時不交付，其他合格同仁仍可在中央可用時共用案件。
 
-[七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則與 25 項決策](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#operating-decisions)
+維持單一有效使用資格與合格同仁共用。未接外部與 AI 能力不可發現、讀取或操作。本輪限文件與受影響回歸，未接軌的中央查核列為待辦。
+
+[七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則與授權決策](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#operating-decisions)
 
 <a id="stg-prod-parity"></a>
 

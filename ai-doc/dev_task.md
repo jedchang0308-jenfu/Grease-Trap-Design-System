@@ -2,7 +2,7 @@
 
 <a id="acceptance-dev-039"></a>
 
-- **[DEV-039　共用案件與報告](specs/SPEC-039-case-acceptance.md#autonomy-p0)**　驗共用案件、撤權後拒絕匯出，未接能力保持關閉。 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#owners) · [Git 歷史索引](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/blob/3db15825624efe2b0b0e5a5e1d8a2e1b144aa263/ai-doc/dev_task.md)
+- **[DEV-039　共用案件與報告](specs/SPEC-039-case-acceptance.md#autonomy-p0)**　驗中央有效性、共用案件及撤權後拒絕匯出。 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#owners) · [Git 歷史索引](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/blob/3db15825624efe2b0b0e5a5e1d8a2e1b144aa263/ai-doc/dev_task.md)
 
 - DEV-038 預告收起與延期提醒沿用 [#32 發布結果](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/32#issuecomment-7924014948) 的 26d2745e72e8 與相同 Job 摘要。使用 `scheduleReleasePlanner(commit, digest)` 依原流程只核對七筆、不執行遷移。收起只對該次預告生效，不會消除停寫提示。
 
