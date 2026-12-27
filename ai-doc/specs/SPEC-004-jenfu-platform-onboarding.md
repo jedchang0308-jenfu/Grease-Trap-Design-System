@@ -1,5 +1,7 @@
 # SPEC-004｜油脂截留器計算系統接入 Jenfu Platform
 
+[DEV-039](SPEC-039-case-acceptance.md#autonomy-p0) 的中央查核與案件驗收 取代相衝的舊條文，現役及回復版依原契約保護至驗收通過。
+
 **DEV-038 · 獨立新版與舊版並行 · 2026-11-30**。使用者指定 Platform「其他」分類啟動獨立新版，使用 Platform 登入與新版後端。現行 Firebase Hosting、匿名登入、Firestore 和舊網址持續使用。兩端案件各自保存，切換日及既有案件移轉由使用者後續決定。
 
 <a id="cases-login-health"></a>
@@ -13,7 +15,7 @@
 ### 實作範圍
 
 1. 從 Platform「其他」選油脂截留器，依註冊的 `grease-trap` 和既有 v5 交接進入 [SSO](../../server/auth/sso.ts)，以[本站 Session](../../server/auth/session.ts)記錄必要資格與期限。有效本站登入重開直接讀資料，無登入保留合法目標並回到原案件。合併重複 Session 讀取，身分確認後載入有資格同仁共用的案件清單。案件詳情、歷史、報告與未開啟計算模組按需取得。
-2. [案件 API](../../server/app.ts)每次核對身分與有效資格，維持同仁共用，建立者僅供追溯，日常操作上游授權 SQL／HTTP 均為 0。逾時時提示重試，不清除有效登入、不把失敗當空清單。背景頁不輪詢完整清單，回前景依版本及有效性更新。切換使用者清除舊 Session 的顯示結果與未共用草稿，重新以當前資格讀取共用案件。
+2. [案件 API](../../server/app.ts)每次核對身分與有效資格，維持同仁共用，建立者僅供追溯，每次受保護操作驗 Platform 登入，不逐次重查上游角色。逾時時提示重試，不清除有效登入、不把失敗當空清單。背景頁不輪詢完整清單，回前景依版本及有效性更新。切換使用者清除舊 Session 的顯示結果與未共用草稿，重新以當前資格讀取共用案件。
 3. 沿現有資料庫變更清單和啟動器核對必要差距。保留本機既存資料採納、歷史來源與摘要驗證。若已有等效機制只附證據，無須新增共用框架。僅在新版切換及相容回復均驗過後退役新版內部重複路徑。舊 Firebase 網址、匿名登入、Firestore、原案件、報表與計算公式維持原樣，本輪無移轉或下架。
 
 ### 可重現驗收
@@ -46,7 +48,7 @@
 
 - **成功路徑。** 從 Portal 正常點入，經 `/api/auth/jenfu-sso/start` 和 callback。資格有效且同版時，「案件」頁 `/cases` 可操作，`/api/auth/session` 回 200，以同一 session 讀 `/api/cases` 並開啟本人有權的案件；另一人無權的案件不可讀。另由合法案件深連結登入，確認返回原案件。[應用入口與 session](../../server/app.ts)
 - **授權變動。** 每案重新發碼，再分別撤回、停用、跨過任用有效期限或變更該人的油脂 App 授權版本；舊 code 的換碼均拒絕，瀏覽器沒有新案件 session。原先無資格時入口不可啟動且發碼拒絕。只改另一 App 的獨立任用，油脂原 code 仍可換碼並讀回案件。沿原 OrgMaster writer 與隔離 fixture 執行。
-- **查詢與速度。** 核對 Platform 此目標的發碼查詢 1 次、換碼版本查詢 1 次、SSO 全 App 清單 0 次；Portal 展開目錄獨立計數。App 沿既有 observer 核對建立 session 的資格讀取與後續案件讀取上游查詢 0 次。以同帳號類型、入口與相近負載，比較改前後點入至案件可用，分既有 Portal session／經 Google，列受測版本、樣本數、耗時與失敗率；量足再報 p50／p95，token 算在 callback 內。正式成效待自然流量。
+- **查詢與速度。** 核對 Platform 此目標的發碼查詢 1 次、換碼版本查詢 1 次、SSO 全 App 清單 0 次；Portal 展開目錄獨立計數。App 沿既有 observer 核對建立 session 的資格讀取與後續案件讀取的中央有效性查核，上游角色重算 0 次。以同帳號類型、入口與相近負載，比較改前後點入至案件可用，分既有 Portal session／經 Google，列受測版本、樣本數、耗時與失敗率；量足再報 p50／p95，token 算在 callback 內。正式成效待自然流量。
 
 ## 使用者從哪裡進入
 
@@ -75,7 +77,7 @@ Firebase 版現況與兩端架構分工見 [ADR-013](../decisions/ADR-013-parall
 | 3. 將案件讀寫交給後端 | 本系統保留計算核心與報告 renderer。前端經應用 API 查詢、儲存與刪除案件；後端判權及驗證業務約束，保留版本衝突檢查、舊版封存與新版建立的原子性。依 DEV-010 規劃自有 `grease_trap_core`／`grease_trap_contract`、migration ledger 與分離的 runtime／migrator 身分。 | 可與身分交接並行開發；兩者整合後，受保護案件的所有讀寫均受相同判權約束，包含直接網址與舊用戶端。 |
 | 4. 驗收與切換準備 | Platform 主控串起相關候選；各專案負責自己的程式、發布及回復。本系統驗證兩套獨立入口與各自資料的讀回。 | 下列並行案例通過後啟用新版；舊 Firebase 版照常服務。 |
 
-後端建立每個工作階段時只解析一次有效權限，綁定 Principal、授權版本與操作範圍。一般讀寫逐次檢查本地 session、案件範圍與狀態，上游授權查詢為零。中央要改權時，先使受影響舊 session 失效並阻擋舊版權限提交，取得消費端完成證據後才發布；確認應用已讀到新版本才恢復登入。發布結果不明時，僅暫停受影響帳號與應用。正式上線前，各 owner 依既有契約驗證容量、環境隔離、備份還原與回復。[Platform 接入規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/AGENTS.md) · [共用架構與環境基線](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/jenfu-system-architecture-rules.md) · [DEV-015 授權契約](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/a499c0a9/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#platform-app-authorization-onboarding)
+後端建立每個工作階段時只解析一次有效權限，綁定 Principal、授權版本與操作範圍。一般讀寫逐次確認 Platform 登入、案件範圍與狀態，不向上游重算角色。中央要改權時，先使受影響舊 session 失效並阻擋舊版權限提交，取得 DEV-015 撤銷證明後才發布；確認應用已讀到新版本才恢復登入。發布結果不明時，僅暫停受影響帳號與應用。正式上線前，各 owner 依既有契約驗證容量、環境隔離、備份還原與回復。[Platform 接入規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/AGENTS.md) · [共用架構與環境基線](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md) · [DEV-015 授權契約](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#platform-app-authorization-onboarding)
 
 ## 開發交接
 
