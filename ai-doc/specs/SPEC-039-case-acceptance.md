@@ -8,7 +8,7 @@
 
 維持合格同仁共用。無關站點故障不影響既有資格。未接入的外部及 AI 能力不可發現、讀取或操作。本輪僅做文件與受影響回歸。
 
-[七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#architecture-principles)
+[七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則與 25 項決策](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#operating-decisions)
 
 <a id="stg-prod-parity"></a>
 
@@ -16,8 +16,8 @@
 
 | 核對項目 | 本站條件 |
 | --- | --- |
-| 環境 | 分別核對服務映像、靜態資產、登入和共用讀取路徑。兩位合格同仁均可讀同一案件及報告，無資格或已撤權者不得讀取。環境尚未等效時標記待驗。 |
-| 續用與拒絕 | 只在登入行為改變時補驗續用及重登。外部看板資格不授案件權，重登不得恢復已撤權的舊憑證。 |
+| 環境 | 分別核對服務映像、靜態資產、登入和共用讀取路徑。兩位合格同仁均可讀同一案件及報告，無資格或已撤權者不得讀取。驗收前比對實際承接版與回復版，差異未證明等效時標記待驗。 |
+| 續用與拒絕 | 只在登入行為改變時補驗續用及重登。外部看板資格不授案件權，改權生效後舊登入不得再匯出，重登不得恢復已撤權的舊憑證。報告產製失聯先查原結果，不重複建案。 |
 | 身分 | 依 DEV-075 資格，TEST-01、03 具資格時可共用同案，TEST-04 及已撤權 TEST-05 不得讀取或匯出。不得增加建立者限制或 AI 能力。 |
 | 原生權限 | 維持單一使用資格與合格同仁共用案件。驗撤權拒絕及未支援工具不暴露，不引入角色目錄。 |
 
