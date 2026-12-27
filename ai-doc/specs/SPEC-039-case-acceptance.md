@@ -4,6 +4,12 @@
 
 **責任**　油脂截留器依 [DEV-038／SPEC-004](SPEC-004-jenfu-platform-onboarding.md) 的單一使用資格與 [Session](../../server/auth/session.ts) 判定。保留合格同仁共用案件，建立者只供追溯。沒有本站授權的外部人員及未接 AI 能力僅驗拒絕，不因本案開通。
 
+<a id="autonomy-p0"></a>
+
+## P0　依操作縮減相依（待驗收）
+
+依[共同架構原則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#architecture-principles)與[Platform 分工](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0)執行。保留合格同仁共用案件與報告的原生權限。無關站點不可用時，既有合格者仍能讀取，無資格或已撤權者不可讀。未接入的外部、AI 入口及工具不暴露，不因其他站新增角色或同意而取得權限。
+
 <a id="stg-prod-parity"></a>
 
 ### STG 與 PROD 功能等效（待落實）
