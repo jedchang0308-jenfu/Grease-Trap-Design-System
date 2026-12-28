@@ -1,15 +1,20 @@
 // Only paired portal origins may receive this navigation. GET never ends a session.
+export function hostedPortal(origin: string) {
+  switch (origin) {
+    case "https://grease-trap-stg-1055054506544.asia-east1.run.app":
+      return "https://jenfu-platform-stg-1055054506544.asia-east1.run.app";
+    case "https://grease-trap-prod-9536592944.asia-east1.run.app":
+      return "https://jenfu-platform-prod-9536592944.asia-east1.run.app";
+    default:
+      return null;
+  }
+}
+
 function pairedPortal() {
   const origin = window.location.origin;
-  const portal =
-    origin === "http://127.0.0.1:1070"
-      ? "http://localhost:1000"
-      : ["https://grease-trap-prod-9536592944.asia-east1.run.app"].includes(
-            origin,
-          )
-        ? "https://jenfu-platform-prod-9536592944.asia-east1.run.app"
-        : null;
-  return portal;
+  return origin === "http://127.0.0.1:1070"
+    ? "http://localhost:1000"
+    : hostedPortal(origin);
 }
 
 // A portal launch may start the native SSO exchange, never supply identity.

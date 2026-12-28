@@ -1,4 +1,8 @@
-import { fromPlatformLaunch, requestPlatformLogout } from "./platformLogout";
+import {
+  fromPlatformLaunch,
+  hostedPortal,
+  requestPlatformLogout,
+} from "./platformLogout";
 import { OperationNotice } from "./operation-notice";
 import { NewCaseRecovery } from "./new-case-recovery";
 import type { NewCaseDraft } from "../cases/new-case-wizard";
@@ -338,14 +342,11 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restore);
-    const followTimer =
-      window.location.origin ===
-      "https://grease-trap-prod-9536592944.asia-east1.run.app"
-        ? window.setInterval(() => {
-            if (current && !document.hidden && !pending)
-              void check(false, true);
-          }, 15000)
-        : undefined;
+    const followTimer = hostedPortal(window.location.origin)
+      ? window.setInterval(() => {
+          if (current && !document.hidden && !pending) void check(false, true);
+        }, 15000)
+      : undefined;
     const denied = () => {
       if (pendingHold()) hide();
       void check(false);
