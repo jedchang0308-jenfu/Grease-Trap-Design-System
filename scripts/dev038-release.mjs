@@ -549,7 +549,7 @@ async function requireInspect(
   // The immutable historical Job predates 005. Never mix the two ledgers.
   const count = jobImage === image ? 4 : 7;
   const source = await migrationPlan([]);
-  const plan = count === 4 ? source.slice(0, 4) : source;
+  const plan = source.slice(0, count);
   assert.equal(plan[3]?.name, "004_local_persistent_sessions.sql");
   const expect = plan.map(({ name, expectedSha256 }, i) => ({
     name,
