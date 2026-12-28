@@ -7,7 +7,22 @@ import {
   validServicePhase,
   resumeWrites,
 } from "../../src/infrastructure/data/platform-api";
-import { noticeArgs } from "../../server/notice-job";
+import { assertNoticeSchema, noticeArgs } from "../../server/notice-job";
+import { migrations } from "../../server/migration-plan";
+
+it("allows notice recovery only against a fully inspected current ledger", () => {
+  expect(() =>
+    assertNoticeSchema({ migrations, pendingMigrations: [] }),
+  ).not.toThrow();
+  for (const ledger of [migrations.slice(0, -1), [...migrations, "unknown"]]) {
+    expect(() =>
+      assertNoticeSchema({ migrations: ledger, pendingMigrations: [] }),
+    ).toThrow("NOTICE_SCHEMA");
+  }
+  expect(() =>
+    assertNoticeSchema({ migrations, pendingMigrations: migrations.slice(-1) }),
+  ).toThrow("NOTICE_SCHEMA");
+});
 
 // maintenance-writes
 it("keeps a newer maintenance interval closed despite delayed identity and readiness replies", async () => {

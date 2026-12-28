@@ -1,4 +1,5 @@
 import { connectDatabase } from "./db";
+import { migrations } from "./migration-plan";
 import { assertInspectEnvironment, inspectReleaseDatabase } from "./inspect";
 import { changeReleaseNotice } from "./release-notice";
 
@@ -48,6 +49,17 @@ export function noticeArgs(args: string[], env: NodeJS.ProcessEnv) {
   return { releaseId, change };
 }
 
+export function assertNoticeSchema(inspect: {
+  migrations: readonly unknown[];
+  pendingMigrations: readonly unknown[];
+}) {
+  if (
+    inspect.pendingMigrations.length ||
+    inspect.migrations.length !== migrations.length
+  )
+    throw Error("NOTICE_SCHEMA");
+}
+
 export async function noticeJob(args: string[]) {
   const { releaseId, change } = noticeArgs(args, process.env);
   const connection = await connectDatabase("migrator");
@@ -55,8 +67,7 @@ export async function noticeJob(args: string[]) {
     const client = await connection.pool.connect();
     try {
       const inspect = await inspectReleaseDatabase(client);
-      if (inspect.pendingMigrations.length || inspect.migrations.length !== 7)
-        throw Error("NOTICE_SCHEMA");
+      assertNoticeSchema(inspect);
       if (change) return await changeReleaseNotice(client, releaseId, change);
       const result = await client.query(
         "SELECT revision,event_id,scope,starts_at,expires_at,release_id=$1 AS own FROM grease_trap_core.release_notice WHERE singleton",
