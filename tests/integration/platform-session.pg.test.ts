@@ -626,7 +626,7 @@ const config: SsoConfig = {
 };
 const pool = new Pool({ connectionString: url, max: 5 });
 const grantVersion = 4;
-const sourceExpiry = new Date(Date.now() + 900000).toISOString();
+const sourceExpiry = new Date(Date.now() + 36 * 3600000).toISOString();
 const exchanged = new Set<string>();
 const healthCodes = new Map<string, { principal: string; challenge: string }>();
 const broker = createServer((req, res) => {
@@ -779,6 +779,8 @@ beforeAll(async () => {
     END;
     $roles$;
     CREATE SCHEMA grease_trap_core; CREATE SCHEMA grease_trap_contract; CREATE SCHEMA platform_contract; CREATE SCHEMA orgmaster_contract;
+    CREATE TABLE platform_contract.login_revoked(principal_id text PRIMARY KEY);
+    CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text) RETURNS boolean LANGUAGE SQL STABLE AS $$SELECT $2=1 AND $3='portal' AND NOT EXISTS(SELECT FROM platform_contract.login_revoked WHERE principal_id=$1)$$;
     CREATE FUNCTION platform_contract.read_grease_trap_principal_auth_state_v1(p text) RETURNS TABLE(principal_id text,auth_epoch bigint,revoked_before timestamptz) LANGUAGE SQL AS $$SELECT p,1::bigint,NULL::timestamptz$$;
     CREATE TABLE orgmaster_contract.fixture_grants(principal_id text PRIMARY KEY,employee_id text,assignment_version bigint,valid_until timestamptz,application_id text DEFAULT 'grease-trap',assignment_role text DEFAULT 'user');
     INSERT INTO orgmaster_contract.fixture_grants(principal_id,employee_id,assignment_version) VALUES ('alice','alice',4),('bob','bob',4);
@@ -824,6 +826,48 @@ afterAll(async () => {
     );
   await pool.end();
 });
+
+it.skipIf(!url)(
+  "preserves the Platform deadline and rejects a legacy session without a verified generation",
+  async () => {
+    const b = await login("B" + opaque().slice(1));
+    const headers = { cookie: b.cookie! };
+    const response = await fetchApp("/api/auth/session", { headers });
+    expect((await response.json()).session.expiresAt).toBe(sourceExpiry);
+    const legacy = await pool.query(
+      "UPDATE grease_trap_core.sessions SET principal_auth_epoch=NULL WHERE token_hash=$1",
+      [digest(b.cookie!.split("=")[1])],
+    );
+    expect(legacy.rowCount).toBe(1);
+    expect((await fetchApp("/api/cases", { headers })).status).toBe(401);
+  },
+);
+
+it.skipIf(!url)(
+  "blocks a centrally revoked generation even with the site session still present",
+  async () => {
+    const b = await login("B" + opaque().slice(1));
+    const headers = { cookie: b.cookie! };
+    expect((await fetchApp("/api/cases", { headers })).status).toBe(200);
+    await pool.query(
+      "INSERT INTO platform_contract.login_revoked VALUES ('bob')",
+    );
+    try {
+      for (const path of [
+        "/api/auth/session",
+        "/api/cases",
+        "/api/cases?view=summary-v1",
+      ]) {
+        expect((await fetchApp(path, { headers })).status).toBe(401);
+      }
+      expect((await login("B" + opaque().slice(1))).cookie).toBeUndefined();
+    } finally {
+      await pool.query(
+        "DELETE FROM platform_contract.login_revoked WHERE principal_id='bob'",
+      );
+    }
+  },
+);
 
 it.skipIf(!url)(
   "rejects old grant versions, expiration and code replay without ending unrelated sessions",

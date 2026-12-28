@@ -9,6 +9,7 @@ export const migrations = [
   "005_case_operations.sql",
   "006_release_notice.sql",
   "007_case_operation_binding.sql",
+  "008_platform_login_generation.sql",
 ] as const;
 const localFiles = [
   "local/002_app_administrator.sql",

@@ -82,6 +82,7 @@ it.skipIf(!url)(
           "005_case_operations.sql",
           "006_release_notice.sql",
           "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
         ]);
         expect(
           (
@@ -103,6 +104,7 @@ it.skipIf(!url)(
           "005_case_operations.sql",
           "006_release_notice.sql",
           "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
         ]);
         await apply("004_local_persistent_sessions.sql");
         expect(
@@ -111,16 +113,28 @@ it.skipIf(!url)(
           "005_case_operations.sql",
           "006_release_notice.sql",
           "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
         ]);
         await apply("005_case_operations.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
-        ).toEqual(["006_release_notice.sql", "007_case_operation_binding.sql"]);
+        ).toEqual([
+          "006_release_notice.sql",
+          "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
+        ]);
         await apply("006_release_notice.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
-        ).toEqual(["007_case_operation_binding.sql"]);
+        ).toEqual([
+          "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
+        ]);
         await apply("007_case_operation_binding.sql");
+        expect(
+          (await inspectReleaseDatabase(client)).pendingMigrations,
+        ).toEqual(["008_platform_login_generation.sql"]);
+        await apply("008_platform_login_generation.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
         ).toEqual([]);
