@@ -328,6 +328,62 @@ it.skipIf(!url)(
           ).status,
         ).toBe(200);
         expect((await call("GET", base + "/reports/preview")).status).toBe(200);
+        if (mode === "integrated") {
+          const bob = (await login("B" + opaque().slice(1))).cookie!;
+          const preview = base + "/reports/preview";
+          const archive = base + "/revisions/1/report";
+          for (const path of [preview, archive])
+            expect((await call("GET", path, undefined, bob)).status).toBe(200);
+          const version = (await (await call("GET", base)).json()).version;
+          const lock = await pool.connect();
+          try {
+            // Wait for Bob to pass admission and reach the actual case query.
+            let pending: Promise<Response> | undefined;
+            await lock.query("BEGIN");
+            try {
+              await lock.query(
+                "LOCK TABLE grease_trap_core.cases IN ACCESS EXCLUSIVE MODE",
+              );
+              pending = call(
+                "POST",
+                base + "/reports/export",
+                { expectedVersion: version },
+                bob,
+              );
+              await expect
+                .poll(
+                  async () =>
+                    (
+                      await lock.query(
+                        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)) AND datname=current_database()) AS blocked",
+                      )
+                    ).rows[0].blocked,
+                  { timeout: 2000 },
+                )
+                .toBe(true);
+              await pool.query(
+                "INSERT INTO platform_contract.login_revoked VALUES ('bob')",
+              );
+            } finally {
+              await lock.query("ROLLBACK");
+            }
+            expect((await pending).status).toBe(401);
+            for (const path of [preview, archive])
+              expect((await call("GET", path, undefined, bob)).status).toBe(
+                401,
+              );
+            expect((await call("GET", archive)).status).toBe(200);
+            expect((await (await call("GET", base)).json()).version).toBe(
+              version,
+            );
+          } finally {
+            lock.release();
+            await pool.query(
+              "DELETE FROM platform_contract.login_revoked WHERE principal_id='bob'",
+            );
+          }
+        }
+
         const operations: [string, string, unknown?][] = [
           ["GET", "/api/cases?view=summary-v1"],
           ...reads.map((path) => ["GET", path] as [string, string]),
