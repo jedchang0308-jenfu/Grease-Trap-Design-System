@@ -8,7 +8,7 @@
 
 **案件與報告**　以既有使用資格直接准入，不新增角色目錄。依 Platform 契約驗深連結、案件 API、報告及舊匯出網址。登入失效或無法確認時不交付，其他合格同仁仍可在中央可用時共用案件。
 
-維持單一有效使用資格與合格同仁共用。未接外部與 AI 能力不可發現、讀取或操作。本輪限文件與受影響回歸，未接軌的中央查核列為待辦。
+本輪限文件與受影響回歸。先核對既有服務身分能否查核中央登入，再驗開啟案件、產製報告及領取檔案。報告產製後若撤權，舊連結交付前仍須拒絕。未接軌的查核列待辦，不開放外部或 AI 能力。
 
 [七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則與授權決策](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#operating-decisions)
 
