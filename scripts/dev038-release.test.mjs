@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { createServer } from "node:http";
@@ -13,6 +14,7 @@ import {
   clockReleasePlanner,
   scheduleReleasePlanner,
   recoveryReleasePlanner,
+  dev039Planner,
   readInventory,
   serviceName,
   jobName,
@@ -192,6 +194,9 @@ async function inspect(s, n, planner = planStep, count = 4) {
     ["orgmaster_contract", "read_grease_trap_grant_v1", "text, text"],
     ["platform_contract", "read_grease_trap_principal_auth_state_v1", "text"],
     ["grease_trap_contract", "invalidate_principal_sessions_v1", "text"],
+    ...(count === 8
+      ? [["platform_contract", "login_active_v1", "text, bigint, text"]]
+      : []),
   ].map(([schema, fn, args]) => ({
     schema,
     name: fn,
@@ -692,8 +697,8 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   await update("verify", current, inspected, applicationGet);
   const candidate = structuredClone(current);
   const recovery = recoveryReleasePlanner(
-    "e".repeat(40),
-    "sha256:" + "d".repeat(64),
+    "951df9314b33" + "e".repeat(28),
+    "sha256:bfffe9a6391ecd70d9362cdae59d4cc4859b2ebd3c4206ca7c8c8b71758b74dd",
   );
   assert.throws(
     () =>
@@ -716,6 +721,36 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
     await recovery("promote", candidate, checked, applicationGet),
   );
   await recovery("verify", candidate, checked, applicationGet);
+  const st = structuredClone(candidate);
+  const nextRelease = dev039Planner("b".repeat(40), "sha256:" + "d".repeat(64));
+  const original = await nextRelease("verify-original", st);
+  const dockerfile = readFileSync(
+    new URL("../Dockerfile", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    dockerfile.match(/^ARG PREVIOUS_UI=(\S+)/m)?.[1],
+    st.job.template.template.containers[0].image,
+  );
+  apply(st, await nextRelease("prepare-hold", st));
+  apply(st, await nextRelease("drain", st, [], maintenanceGet));
+  Object.assign(st.job, (await nextRelease("bind", st)).body);
+  const before008 = await inspect(st, 7, nextRelease, 8);
+  await assert.rejects(nextRelease("stage", st, before008), /migration drift/);
+  const denied = structuredClone(before008);
+  denied[0].jsonPayload.contracts[3].runtime_execute = false;
+  await assert.rejects(nextRelease("migrate", st, denied), /contract ACL/);
+  await nextRelease("migrate", st, before008);
+  st.executions[0].template.containers[0].args = ["migrate"];
+  await nextRelease("post-inspect", st);
+  const after008 = await inspect(st, 8, nextRelease, 8);
+  await assert.rejects(nextRelease("migrate", st, after008));
+  apply(st, await nextRelease("stage", st, after008));
+  apply(st, await nextRelease("promote", st, after008, applicationGet));
+  await nextRelease("verify", st, after008, applicationGet);
+  apply(st, await nextRelease("drain", st));
+  apply(st, await nextRelease("restore", st));
+  assert.deepEqual(await nextRelease("verify-original", st), original);
   apply(candidate, await recovery("drain", candidate));
   apply(candidate, await recovery("restore", candidate));
   assert.deepEqual(await recovery("verify-original", candidate), prior);

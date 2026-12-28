@@ -269,7 +269,7 @@ export function createApp(
               "Set-Cookie",
               cookie(sessionCookie, token, localPersistentCookieSeconds),
             );
-          return routeCaseOperation(
+          const result = await routeCaseOperation(
             {
               client,
               actor,
@@ -290,6 +290,10 @@ export function createApp(
             actor.source,
             actor.issuer ?? "",
           );
+          // READ COMMITTED observes logout during report generation or a write.
+          if (config.local?.mode !== "standalone")
+            await sessionActor(client, token, config.local?.mode);
+          return result;
         });
         if (
           method === "GET" &&

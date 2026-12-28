@@ -520,6 +520,7 @@ async function requireInspect(
   applied,
   holdId = hold,
   jobImage = image,
+  count = jobImage === image ? 4 : 7,
 ) {
   const execution = checkExecution(snapshot, "inspect", holdId, jobImage);
   const matching = logs.filter(
@@ -547,9 +548,9 @@ async function requireInspect(
     "inspect target",
   );
   // The immutable historical Job predates 005. Never mix the two ledgers.
-  const count = jobImage === image ? 4 : 7;
+  const loginRequired = count >= 8;
   const source = await migrationPlan([]);
-  const plan = count === 4 ? source.slice(0, 4) : source;
+  const plan = source.slice(0, count);
   assert.equal(plan[3]?.name, "004_local_persistent_sessions.sql");
   const expect = plan.map(({ name, expectedSha256 }, i) => ({
     name,
@@ -593,13 +594,19 @@ async function requireInspect(
     "read_grease_trap_principal_auth_state_v1",
     "text",
   );
+  const login = acl(
+    "platform_contract",
+    "login_active_v1",
+    "text, bigint, text",
+  );
   const revoke = acl(
     "grease_trap_contract",
     "invalidate_principal_sessions_v1",
     "text",
   );
   assert(
-    v.contracts.length === 3 &&
+    v.contracts.length === (loginRequired ? 4 : 3) &&
+      (!loginRequired || (login?.runtime_execute && login.runtime_usage)) &&
       grant?.runtime_execute &&
       grant.runtime_usage &&
       state?.runtime_execute &&
@@ -713,7 +720,29 @@ export function scheduleReleasePlanner(commit, digest) {
   return noticeRelease(commit, digest, base, base.image, false);
 }
 
-function noticeRelease(commit, digest, base, previousJob, migration) {
+export function dev039Planner(commit, digest) {
+  const base = {
+    candidate: site + "-app-951df9314b33",
+    image:
+      repo + "bfffe9a6391ecd70d9362cdae59d4cc4859b2ebd3c4206ca7c8c8b71758b74dd",
+  };
+  assert.notEqual(base.image, repo + digest.slice(7), "historical image");
+  assert.notEqual(
+    base.candidate,
+    site + "-app-" + commit.slice(0, 12),
+    "historical source",
+  );
+  return noticeRelease(commit, digest, base, base.image, true, 8);
+}
+
+function noticeRelease(
+  commit,
+  digest,
+  base,
+  previousJob,
+  migration,
+  migrationCount = 7,
+) {
   assert(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit), "source");
   assert(
     typeof digest === "string" && /^sha256:[0-9a-f]{64}$/.test(digest),
@@ -738,6 +767,7 @@ function noticeRelease(commit, digest, base, previousJob, migration) {
     candidate: site + "-app-" + commit.slice(0, 12),
     image: target,
     jobImage: target,
+    migrationCount,
   };
   return async (step, snapshot, logs = [], publicGet) => {
     if (!migration) {
@@ -867,9 +897,10 @@ async function plan(profile, step, snapshot, logs, publicGet) {
     await requireInspect(
       snapshot,
       logs,
-      profile.jobImage ? 7 : 4,
+      profile.migrationCount ?? 4,
       hold,
       profile.jobImage,
+      profile.migrationCount,
     );
     await publicChecks(
       publicGet,
@@ -928,9 +959,10 @@ async function plan(profile, step, snapshot, logs, publicGet) {
     await requireInspect(
       snapshot,
       logs,
-      profile.jobImage ? 7 : 4,
+      profile.migrationCount ?? 4,
       hold,
       profile.jobImage,
+      profile.migrationCount,
     );
     return patch(tag(hold, "candidate"), appTemplate(original, profile));
   }
@@ -943,9 +975,10 @@ async function plan(profile, step, snapshot, logs, publicGet) {
     await requireInspect(
       snapshot,
       logs,
-      profile.jobImage ? 4 : 2,
+      profile.migrationCount === 8 ? 7 : profile.jobImage ? 4 : 2,
       hold,
       profile.jobImage,
+      profile.migrationCount,
     );
   return {
     method: "POST",

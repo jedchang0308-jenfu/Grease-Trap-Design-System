@@ -83,16 +83,23 @@ export async function inspectReleaseDatabase(client: PoolClient) {
         WHERE (n.nspname,p.proname) IN (
           ('orgmaster_contract','read_grease_trap_grant_v1'),
           ('platform_contract','read_grease_trap_principal_auth_state_v1'),
+          ('platform_contract','login_active_v1'),
           ('grease_trap_contract','invalidate_principal_sessions_v1'))
         ORDER BY n.nspname,p.proname`)
     ).rows;
     const grant = contracts.find((row) => row.schema === "orgmaster_contract");
-    const state = contracts.find((row) => row.schema === "platform_contract");
+    const state = contracts.find(
+      (row) => row.name === "read_grease_trap_principal_auth_state_v1",
+    );
+    const loginGuard = contracts.find((row) => row.name === "login_active_v1");
     const revoke = contracts.find(
       (row) => row.schema === "grease_trap_contract",
     );
     if (
-      contracts.length !== 3 ||
+      contracts.length !== 4 ||
+      loginGuard?.arguments !== "text, bigint, text" ||
+      !loginGuard.runtime_execute ||
+      !loginGuard.runtime_usage ||
       grant?.arguments !== "text, text" ||
       !grant.runtime_execute ||
       !grant.runtime_usage ||

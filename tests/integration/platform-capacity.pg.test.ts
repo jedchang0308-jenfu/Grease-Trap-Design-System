@@ -40,9 +40,19 @@ async function provision(connectionString: string, tokens: string[]) {
     await setup.query(await readFile("db/local/foundation.sql", "utf8"));
     for (const file of migrations)
       await setup.query(await readFile("db/migrations/" + file, "utf8"));
+    await setup.query(`
+      CREATE SCHEMA platform_contract;
+      GRANT USAGE ON SCHEMA platform_contract TO jenfu_grease_trap_runtime;
+      CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text)
+      RETURNS boolean LANGUAGE SQL STABLE AS $$
+        SELECT $1 LIKE 'fixture-%' AND $2 = 1 AND $3 = 'portal'
+      $$;
+      REVOKE EXECUTE ON FUNCTION platform_contract.login_active_v1(text,bigint,text) FROM PUBLIC;
+      GRANT EXECUTE ON FUNCTION platform_contract.login_active_v1(text,bigint,text) TO jenfu_grease_trap_runtime;
+    `);
     for (const [index, token] of tokens.entries())
       await setup.query(
-        "INSERT INTO grease_trap_core.sessions (token_hash,principal_id,employee_id,assignment_version,expires_at) VALUES ($1,$2,$2,1,now()+interval '10 minutes')",
+        "INSERT INTO grease_trap_core.sessions (token_hash,principal_id,employee_id,assignment_version,principal_auth_epoch,expires_at) VALUES ($1,$2,$2,1,1,now()+interval '10 minutes')",
         [digest(token), "fixture-" + index],
       );
     return (await setup.query("SHOW server_version")).rows[0].server_version;

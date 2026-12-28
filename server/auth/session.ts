@@ -46,7 +46,7 @@ export async function createSession(
     throw httpError(403, "無效的中央人員識別。");
   await lockPrincipal(client, principalId);
   const state = await client.query(
-    "SELECT principal_id, auth_epoch, revoked_before FROM platform_contract.read_grease_trap_principal_auth_state_v1($1)",
+    "SELECT principal_id, auth_epoch, revoked_before FROM platform_contract.read_grease_trap_principal_auth_state_v1($1) WHERE platform_contract.login_active_v1(principal_id,auth_epoch,'portal')",
     [principalId],
   );
   const row = state.rows[0];
@@ -89,21 +89,13 @@ export async function createSession(
     policy.persistence === "local-unbounded";
   const locallyPersistent =
     localMode && persistentSource && assignmentExpiry === null;
-  const expiry = locallyPersistent
-    ? null
-    : localMode && persistentSource
+  const expiry =
+    localMode && persistentSource
       ? assignmentExpiry
-      : localMode
-        ? Math.min(
-            now + 8 * 3600000,
-            Date.parse(handoff.sourceSessionExpiresAt!),
-            assignmentExpiry ?? Infinity,
-          )
-        : Math.min(
-            now + 8 * 3600000,
-            Date.parse(handoff.sourceSessionExpiresAt!),
-            assignmentExpiry ?? Infinity,
-          );
+      : Math.min(
+          Date.parse(handoff.sourceSessionExpiresAt!),
+          assignmentExpiry ?? Infinity,
+        );
   if (
     Date.parse(handoff.expiresAt) <= now ||
     (expiry !== null && (!Number.isFinite(expiry) || expiry <= now))
@@ -112,6 +104,7 @@ export async function createSession(
   return issueSession(client, previous, {
     principalId,
     displayName: employeeId,
+    authEpoch: handoff.authState.authEpoch,
     expiry,
     persistenceMode: locallyPersistent ? "local-unbounded" : "finite",
     version: grant.assignment_version,
@@ -162,6 +155,7 @@ async function issueSession(
   scope: {
     principalId: string;
     displayName: string;
+    authEpoch?: number;
     expiry: number | null;
     persistenceMode: "finite" | "local-unbounded";
     version: number;
@@ -177,7 +171,7 @@ async function issueSession(
     "DELETE FROM grease_trap_core.sessions WHERE token_hash IN (SELECT token_hash FROM grease_trap_core.sessions WHERE persistence_mode='finite' AND expires_at <= now() ORDER BY expires_at, token_hash LIMIT 50)",
   );
   await client.query(
-    "INSERT INTO grease_trap_core.sessions(token_hash,principal_id,employee_id,assignment_version,expires_at,persistence_mode,session_mode,case_access,identity_source,identity_issuer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+    "INSERT INTO grease_trap_core.sessions(token_hash,principal_id,employee_id,assignment_version,expires_at,persistence_mode,session_mode,case_access,identity_source,identity_issuer,principal_auth_epoch) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     [
       digest(value),
       scope.principalId,
@@ -189,6 +183,7 @@ async function issueSession(
       scope.caseAccess,
       scope.source,
       scope.issuer,
+      scope.authEpoch ?? null,
     ],
   );
   return {
@@ -208,7 +203,10 @@ export async function sessionActor(
   const mode = localMode ?? "integrated";
   const tokenHash = digest(token);
   const query =
-    "SELECT principal_id, employee_id,case_access,identity_source,identity_issuer,persistence_mode,expires_at FROM grease_trap_core.sessions WHERE token_hash=$1 AND session_mode=$2 AND (persistence_mode='local-unbounded' OR expires_at > clock_timestamp())";
+    "SELECT principal_id, employee_id,case_access,identity_source,identity_issuer,persistence_mode,expires_at FROM grease_trap_core.sessions WHERE token_hash=$1 AND session_mode=$2 AND (persistence_mode='local-unbounded' OR expires_at > clock_timestamp())" +
+    (mode === "integrated"
+      ? " AND principal_auth_epoch IS NOT NULL AND platform_contract.login_active_v1(principal_id,principal_auth_epoch,'portal')"
+      : "");
   // Acquire in publisher order. Do not use the snapshot taken before
   // waiting for the fences to authorize this request.
   const locked = await client.query(

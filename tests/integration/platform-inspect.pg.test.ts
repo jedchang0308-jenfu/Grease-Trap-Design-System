@@ -46,6 +46,9 @@ it.skipIf(!url)(
         REVOKE ALL ON FUNCTION orgmaster_contract.read_grease_trap_grant_v1(text,text) FROM PUBLIC;
         REVOKE ALL ON FUNCTION platform_contract.read_grease_trap_principal_auth_state_v1(text) FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION orgmaster_contract.read_grease_trap_grant_v1(text,text),platform_contract.read_grease_trap_principal_auth_state_v1(text) TO jenfu_grease_trap_runtime;
+        CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text) RETURNS boolean LANGUAGE SQL AS 'SELECT true';
+        REVOKE ALL ON FUNCTION platform_contract.login_active_v1(text,bigint,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION platform_contract.login_active_v1(text,bigint,text) TO jenfu_grease_trap_runtime;
         SET ROLE ${role};
         CREATE TABLE grease_trap_core.migration_ledger(name text PRIMARY KEY,sha256 text NOT NULL)`);
       async function apply(name: string) {
@@ -82,6 +85,7 @@ it.skipIf(!url)(
           "005_case_operations.sql",
           "006_release_notice.sql",
           "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
         ]);
         expect(
           (
@@ -103,6 +107,7 @@ it.skipIf(!url)(
           "005_case_operations.sql",
           "006_release_notice.sql",
           "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
         ]);
         await apply("004_local_persistent_sessions.sql");
         expect(
@@ -111,16 +116,28 @@ it.skipIf(!url)(
           "005_case_operations.sql",
           "006_release_notice.sql",
           "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
         ]);
         await apply("005_case_operations.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
-        ).toEqual(["006_release_notice.sql", "007_case_operation_binding.sql"]);
+        ).toEqual([
+          "006_release_notice.sql",
+          "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
+        ]);
         await apply("006_release_notice.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
-        ).toEqual(["007_case_operation_binding.sql"]);
+        ).toEqual([
+          "007_case_operation_binding.sql",
+          "008_platform_login_generation.sql",
+        ]);
         await apply("007_case_operation_binding.sql");
+        expect(
+          (await inspectReleaseDatabase(client)).pendingMigrations,
+        ).toEqual(["008_platform_login_generation.sql"]);
+        await apply("008_platform_login_generation.sql");
         expect(
           (await inspectReleaseDatabase(client)).pendingMigrations,
         ).toEqual([]);
