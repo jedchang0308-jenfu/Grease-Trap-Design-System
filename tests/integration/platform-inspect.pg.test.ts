@@ -46,6 +46,9 @@ it.skipIf(!url)(
         REVOKE ALL ON FUNCTION orgmaster_contract.read_grease_trap_grant_v1(text,text) FROM PUBLIC;
         REVOKE ALL ON FUNCTION platform_contract.read_grease_trap_principal_auth_state_v1(text) FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION orgmaster_contract.read_grease_trap_grant_v1(text,text),platform_contract.read_grease_trap_principal_auth_state_v1(text) TO jenfu_grease_trap_runtime;
+        CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text) RETURNS boolean LANGUAGE SQL AS 'SELECT true';
+        REVOKE ALL ON FUNCTION platform_contract.login_active_v1(text,bigint,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION platform_contract.login_active_v1(text,bigint,text) TO jenfu_grease_trap_runtime;
         SET ROLE ${role};
         CREATE TABLE grease_trap_core.migration_ledger(name text PRIMARY KEY,sha256 text NOT NULL)`);
       async function apply(name: string) {

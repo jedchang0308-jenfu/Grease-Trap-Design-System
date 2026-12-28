@@ -58,6 +58,11 @@ const contracts = [
     arguments: "text",
   },
   {
+    schema: "platform_contract",
+    name: "login_active_v1",
+    arguments: "text, bigint, text",
+  },
+  {
     schema: "grease_trap_contract",
     name: "invalidate_principal_sessions_v1",
     arguments: "text",
@@ -177,6 +182,12 @@ it("rejects migration checksum, prefix, schema and contract drift without repair
     {
       change: (f: ReturnType<typeof fixture>) => {
         f.data.contracts[0].public_execute = true;
+      },
+      code: "CONTRACT_NOT_READY",
+    },
+    {
+      change: (f: ReturnType<typeof fixture>) => {
+        f.data.contracts[2].runtime_execute = false;
       },
       code: "CONTRACT_NOT_READY",
     },
