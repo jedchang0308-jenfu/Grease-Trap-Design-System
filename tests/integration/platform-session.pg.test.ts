@@ -79,14 +79,14 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
           }),
         { times: 1 },
       );
+      // Visibility also starts a status read. Hold it unavailable until the
+      // session-only probe is observed, independent of response ordering.
+      const unavailable = (route: import("playwright").Route) =>
+        route.fulfill({ status: 404 });
+      await p.route("**/api/service-status", unavailable);
       await foreground();
       await p.getByText(/系統更新中/).waitFor();
       expect(await p.locator("#case-search").isVisible()).toBe(false);
-      await p.route(
-        "**/api/service-status",
-        (route) => route.fulfill({ status: 404 }),
-        { times: 2 },
-      );
       const stillValid = p.waitForResponse(
         (r) => r.url().endsWith("/api/auth/session") && r.ok(),
       );
@@ -94,6 +94,7 @@ it.skipIf(!url || process.env.PLATFORM_BROWSER_TEST !== "true")(
       await stillValid;
       await p.getByText(/系統更新中/).waitFor();
       expect(await p.locator("#case-search").isVisible()).toBe(false);
+      await p.unroute("**/api/service-status", unavailable);
       await p.evaluate(() => window.dispatchEvent(new Event("online")));
       await p.locator("#case-search").waitFor();
       expect(await p.locator("#case-search").inputValue()).toBe("本機");
