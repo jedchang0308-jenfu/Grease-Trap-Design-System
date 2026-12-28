@@ -1,5 +1,5 @@
-# One-release bridge for open #34 tabs during the notice update.
-ARG PREVIOUS_UI=asia-east1-docker.pkg.dev/jenfu-platform-prod/grease-trap-release/app@sha256:3e952011fdd691c4eddf53b0d7563a58a6bc6886c8fb1d18330eb98a3812161f
+# Keep the current production assets for tabs opened before DEV-039.
+ARG PREVIOUS_UI=asia-east1-docker.pkg.dev/jenfu-platform-prod/grease-trap-release/app@sha256:bfffe9a6391ecd70d9362cdae59d4cc4859b2ebd3c4206ca7c8c8b71758b74dd
 
 FROM node:24-bookworm-slim AS build
 WORKDIR /app

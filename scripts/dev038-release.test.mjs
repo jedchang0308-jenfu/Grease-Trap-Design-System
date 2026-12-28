@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { createServer } from "node:http";
@@ -723,6 +724,14 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   const st = structuredClone(candidate);
   const nextRelease = dev039Planner("b".repeat(40), "sha256:" + "d".repeat(64));
   const original = await nextRelease("verify-original", st);
+  const dockerfile = readFileSync(
+    new URL("../Dockerfile", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    dockerfile.match(/^ARG PREVIOUS_UI=(\S+)/m)?.[1],
+    st.job.template.template.containers[0].image,
+  );
   apply(st, await nextRelease("prepare-hold", st));
   apply(st, await nextRelease("drain", st, [], maintenanceGet));
   Object.assign(st.job, (await nextRelease("bind", st)).body);
