@@ -109,10 +109,11 @@ export async function exportReportDraft(
       const id = item.report_draft?.id ?? crypto.randomUUID();
       const reportNumber = REPORT_NUMBER_PLACEHOLDER;
       const snapshot = buildSnapshot(item, actor.displayName);
+      const preview = reportPreviewFromSnapshot(snapshot, {});
       const reportDraft = {
         id,
         reportNumber,
-        snapshotHash: sha256(snapshot),
+        snapshotHash: preview.snapshotHash,
         status: "DRAFT_EXPORTED" as const,
         snapshot,
         createdBy: actor.id,
@@ -126,10 +127,7 @@ export async function exportReportDraft(
           version: item.version + 1,
           updated_at: exportedAt,
         },
-        result: reportPreviewFromSnapshot(snapshot, {
-          ...reportDraft,
-          caseVersion: item.version + 1,
-        }),
+        result: { ...reportDraft, caseVersion: item.version + 1, ...preview },
       };
     },
     context,

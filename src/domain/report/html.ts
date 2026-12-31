@@ -8,6 +8,7 @@ import {
 import {
   buildInputGroups,
   buildDesignResults,
+  formatNumber,
   formulaValues,
   reportTracksForMode,
   type ReportInputGroup,
@@ -110,12 +111,6 @@ function isPrimaryCalculationStep(
   taskCode: string,
   formulaCode: string,
 ): boolean {
-  if (
-    taskCode === "T02_DINERS_TO_DESIGN" ||
-    taskCode === "T04_AREA_TO_DESIGN" ||
-    taskCode === "T05_DESIGN_TO_DINERS_AND_AREA"
-  )
-    return true;
   if (taskCode === "T01_DINERS_TO_FLOW")
     return (
       formulaCode === "CUR-DIN-Q" ||
@@ -156,13 +151,6 @@ function isPrimaryOutcomeStep(
   return (primaryOutcomeFormulaCodesByTask[taskCode] ?? []).includes(
     step.formulaCode,
   );
-}
-
-function formatNumber(value: string, maximumFractionDigits = 4): string {
-  const numeric = Number(value);
-  return Number.isFinite(numeric)
-    ? numeric.toLocaleString("zh-TW", { maximumFractionDigits })
-    : value;
 }
 
 const formulaSubscriptTokens: Record<
@@ -214,33 +202,34 @@ function flowComparisonValue(unit: string, value: string): string {
   }
 }
 
+const formulaPurposes: Record<string, string> = {
+  "CUR-DIN-Q": "計算流量 Q（每分鐘）",
+  "CUR-DIN-GU": "計算截留油脂量 Gu",
+  "CUR-DIN-GB": "計算沉積殘留物量 Gb",
+  "CUR-DIN-G": "合計截留油脂及沉積殘留物量 G",
+  "CUR-AREA-A": "合計廚房與用餐區面積",
+  "CUR-AREA-Q": "計算流量 Q（每分鐘）",
+  "CUR-AREA-GU": "計算截留油脂量 Gu",
+  "CUR-AREA-GB": "計算沉積殘留物量 Gb",
+  "CUR-AREA-G": "合計截留油脂及沉積殘留物量 G",
+  "CUR-REV-N-Q": "依設備流量能力 Q 反推等效用餐人數上限",
+  "CUR-REV-N-G": "依設備油脂截留量反推等效用餐人數上限",
+  "CUR-REV-A": "找出同時符合設備流量與截留能力的最大面積",
+  "LEG-MEAN-Q": "計算流量 Q（各餐期平均、每小時）",
+  "LEG-DIN-Q": "計算流量 Q（每小時）",
+  "LEG-MEASURED-Q": "依實測排水量計算流量 Q（每小時）",
+  "LEG-AREA-N": "依面積、人數密度與回轉率估算人數",
+  "LEG-VEFF": "計算所需除油室有效容積 V",
+  "LEG-REV-N": "依有效容積反推等效用餐人數上限",
+  "LEG-REV-A": "依反推人數換算等效服務面積上限",
+  "LEG-VOL-QH": "依有效容積換算每小時流量 Q",
+  "LEG-VOL-QM": "換算每分鐘流量 Q",
+};
+
 function formulaPurpose(formulaCode: string): string {
   if (formulaCode.startsWith("LEG-PERIOD-"))
     return "計算各餐期基礎污水流出量（每小時）";
-  const labels: Record<string, string> = {
-    "CUR-DIN-Q": "計算流量 Q（每分鐘）",
-    "CUR-DIN-GU": "計算截留油脂量 Gu",
-    "CUR-DIN-GB": "計算沉積殘留物量 Gb",
-    "CUR-DIN-G": "合計截留油脂及沉積殘留物量 G",
-    "CUR-AREA-A": "合計廚房與用餐區面積",
-    "CUR-AREA-Q": "計算流量 Q（每分鐘）",
-    "CUR-AREA-GU": "計算截留油脂量 Gu",
-    "CUR-AREA-GB": "計算沉積殘留物量 Gb",
-    "CUR-AREA-G": "合計截留油脂及沉積殘留物量 G",
-    "CUR-REV-N-Q": "依設備流量能力 Q 反推等效用餐人數上限",
-    "CUR-REV-N-G": "依設備油脂截留量反推等效用餐人數上限",
-    "CUR-REV-A": "找出同時符合設備流量與截留能力的最大面積",
-    "LEG-MEAN-Q": "計算流量 Q（各餐期平均、每小時）",
-    "LEG-DIN-Q": "計算流量 Q（每小時）",
-    "LEG-MEASURED-Q": "依實測排水量計算流量 Q（每小時）",
-    "LEG-AREA-N": "依面積、人數密度與回轉率估算人數",
-    "LEG-VEFF": "計算所需除油室有效容積 V",
-    "LEG-REV-N": "依有效容積反推等效用餐人數上限",
-    "LEG-REV-A": "依反推人數換算等效服務面積上限",
-    "LEG-VOL-QH": "依有效容積換算每小時流量 Q",
-    "LEG-VOL-QM": "換算每分鐘流量 Q",
-  };
-  return labels[formulaCode] ?? "依本算法公式計算";
+  return formulaPurposes[formulaCode] ?? "依本算法公式計算";
 }
 
 function formatStepResult(value: string, unit: string): string {
@@ -356,35 +345,6 @@ function optionalMetadataCell(
   };
 }
 
-function formulaInputCell(
-  run: SnapshotRun | undefined,
-  symbols: string | string[],
-): ComparisonInputCell | undefined {
-  const acceptedSymbols = Array.isArray(symbols) ? symbols : [symbols];
-  for (const step of run?.steps ?? []) {
-    const value = formulaValues(step).find((item) =>
-      acceptedSymbols.includes(item.symbol),
-    );
-    if (value) {
-      return {
-        lines: [
-          {
-            label: value.label.endsWith(` ${value.symbol}`)
-              ? value.label
-              : `${value.label} ${value.symbol}`,
-            value: value.value,
-            unit: value.unit || (value.symbol === "k" ? "無單位" : ""),
-          },
-        ],
-        ...(step.sourceRef
-          ? { sourceNote: `本次計算代入值｜${step.sourceRef}` }
-          : {}),
-      };
-    }
-  }
-  return undefined;
-}
-
 function comparisonRows(
   groups: ReportInputGroup[],
   snapshot: ReportSnapshotData,
@@ -393,6 +353,41 @@ function comparisonRows(
   const algorithmB = groups.find((group) => group.track === "CURRENT_QG");
   const runA = snapshot.runs.find((run) => run.track === "LEGACY_QV");
   const runB = snapshot.runs.find((run) => run.track === "CURRENT_QG");
+  const parsed = new Map<
+    SnapshotRun["steps"][number],
+    ReturnType<typeof formulaValues>
+  >();
+  function formulaInputCell(
+    run: SnapshotRun | undefined,
+    symbol: string,
+  ): ComparisonInputCell | undefined {
+    for (const step of run?.steps ?? []) {
+      let values = parsed.get(step);
+      if (!values) {
+        values = formulaValues(step);
+        parsed.set(step, values);
+      }
+      const value = values.find((item) => item.symbol === symbol);
+      if (value) {
+        return {
+          lines: [
+            {
+              label: value.label.endsWith(` ${value.symbol}`)
+                ? value.label
+                : `${value.label} ${value.symbol}`,
+              value: value.value,
+              unit: value.unit || (value.symbol === "k" ? "無單位" : ""),
+            },
+          ],
+          ...(step.sourceRef
+            ? { sourceNote: `本次計算代入值｜${step.sourceRef}` }
+            : {}),
+        };
+      }
+    }
+    return undefined;
+  }
+
   const taskCode = snapshot.case.taskCode;
   const areaTask = isAreaInputTask(taskCode);
   const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
@@ -643,7 +638,8 @@ function comparisonRows(
           ],
         }
       : "尚未完成";
-    const nValue = formulaInputCell(runB, "n")?.lines[0];
+    const nCell = formulaInputCell(runB, "n");
+    const nValue = nCell?.lines[0];
     const n0Value = formulaInputCell(runB, "n0")?.lines[0];
     const currentAreaLines: ComparisonInputLine[] = [];
     if (nValue) currentAreaLines.push({ ...nValue, label: "n（餐位利用率）" });
@@ -668,7 +664,7 @@ function comparisonRows(
       });
     const currentAreaSourceNote = reverseTask
       ? currentRuleNote
-      : formulaInputCell(runB, "n")?.sourceNote;
+      : nCell?.sourceNote;
     const currentAreaCell: ComparisonInputCell | string = !algorithmB
       ? "尚未完成"
       : currentAreaLines.length
@@ -874,15 +870,10 @@ function outputOverview(
 
 function formulaValueTable(
   step: SnapshotRun["steps"][number],
-  inputGroup: ReportInputGroup | undefined,
+  usesActualMinutes: boolean,
 ): string {
-  const usesActualMinutes = inputGroup?.rows.some(
-    (row) => row.label === "每日廚房使用時間 t",
-  );
   const values = formulaValues(step).map((value) =>
-    inputGroup?.track === "CURRENT_QG" &&
-    value.symbol === "t" &&
-    usesActualMinutes
+    usesActualMinutes && value.symbol === "t"
       ? { ...value, label: "每日廚房使用時間 t", role: "本案調整值" as const }
       : value,
   );
@@ -906,36 +897,29 @@ function algorithmProcess(
   const basis = basisForTrack(run.track);
   if (!run.steps.length)
     return `<section class="algorithm-method"><h3>${chapterNumber} 使用${escapeHtml(basis.shortLabel)}</h3><p class="muted">目前沒有可列出的計算步驟。</p></section>`;
-  const renderStep = (step: SnapshotRun["steps"][number], index: number) => {
-    const comparison = stepComparisonValue(step);
-    const primary = isPrimaryCalculationStep(taskCode, step.formulaCode);
-    const primaryOutcome = isPrimaryOutcomeStep(taskCode, step, run);
-    const relevanceClass = primary ? "is-primary" : "is-reference";
-    const resultClass =
-      primaryOutcome && !comparison ? " step-primary-result" : "";
-    const comparisonClass = primaryOutcome ? " step-primary-result" : "";
-    return `<li class="algorithm-step ${relevanceClass}"><p class="step-purpose"><span class="step-index">步驟 ${index + 1}</span>${escapeHtml(formulaPurpose(step.formulaCode))}</p><div class="step-content"><p class="step-line"><span class="step-label">公式</span><span class="step-expression">${formulaMarkup(step.expression)}</span></p><div class="formula-block"><p class="step-label">代入內容</p>${formulaValueTable(step, inputGroup)}</div><p class="step-line"><span class="step-label">數值算式</span><span class="step-expression">${escapeHtml(step.substitution)}</span></p><p class="step-line step-result${resultClass}"><span class="step-label">計算結果</span><strong>${formatStepResult(step.result, step.unit)}</strong></p>${comparison ? `<p class="step-line step-comparison${comparisonClass}"><span class="step-label">每分鐘流量</span><strong>${comparison}</strong></p>` : ""}</div></li>`;
-  };
-  const visibleSteps = run.steps
-    .map((step, index) => ({ step, index }))
-    .filter(
-      ({ step }) =>
-        includeReferenceCalculations ||
-        isPrimaryCalculationStep(taskCode, step.formulaCode),
-    );
-  if (!visibleSteps.length) return "";
+  const usesActualMinutes =
+    inputGroup?.track === "CURRENT_QG" &&
+    inputGroup.rows.some((row) => row.label === "每日廚房使用時間 t");
   let referenceDividerInserted = false;
-  const stepsMarkup = visibleSteps
-    .map(({ step, index }) => {
-      const isReference = !isPrimaryCalculationStep(taskCode, step.formulaCode);
+  const stepsMarkup = run.steps
+    .map((step, index) => {
+      const primary = isPrimaryCalculationStep(taskCode, step.formulaCode);
+      if (!primary && !includeReferenceCalculations) return "";
       const divider =
-        includeReferenceCalculations && isReference && !referenceDividerInserted
+        !primary && !referenceDividerInserted
           ? `<li class="reference-divider"><span>以下為參考計算</span></li>`
           : "";
       if (divider) referenceDividerInserted = true;
-      return `${divider}${renderStep(step, index)}`;
+      const comparison = stepComparisonValue(step);
+      const primaryOutcome = isPrimaryOutcomeStep(taskCode, step, run);
+      const relevanceClass = primary ? "is-primary" : "is-reference";
+      const resultClass =
+        primaryOutcome && !comparison ? " step-primary-result" : "";
+      const comparisonClass = primaryOutcome ? " step-primary-result" : "";
+      return `${divider}<li class="algorithm-step ${relevanceClass}"><p class="step-purpose"><span class="step-index">步驟 ${index + 1}</span>${escapeHtml(formulaPurpose(step.formulaCode))}</p><div class="step-content"><p class="step-line"><span class="step-label">公式</span><span class="step-expression">${formulaMarkup(step.expression)}</span></p><div class="formula-block"><p class="step-label">代入內容</p>${formulaValueTable(step, usesActualMinutes)}</div><p class="step-line"><span class="step-label">數值算式</span><span class="step-expression">${escapeHtml(step.substitution)}</span></p><p class="step-line step-result${resultClass}"><span class="step-label">計算結果</span><strong>${formatStepResult(step.result, step.unit)}</strong></p>${comparison ? `<p class="step-line step-comparison${comparisonClass}"><span class="step-label">每分鐘流量</span><strong>${comparison}</strong></p>` : ""}</div></li>`;
     })
     .join("");
+  if (!stepsMarkup) return "";
   return `<section class="algorithm-method"><h3>${chapterNumber} 使用${escapeHtml(basis.shortLabel)}</h3><ol class="algorithm-steps">${stepsMarkup}</ol></section>`;
 }
 
@@ -974,16 +958,17 @@ export function renderReportHtml(
       (run) => !calculationTrackOrder.some((track) => track === run.track),
     ),
   ];
-  const hasReferenceCalculations = orderedRuns.some((run) =>
-    run.steps.some(
-      (step) =>
-        !isPrimaryCalculationStep(snapshot.case.taskCode, step.formulaCode),
-    ),
-  );
-  const calculationSectionTitle =
-    hasReferenceCalculations && !includeReferenceCalculations
-      ? "本次計算任務過程"
-      : "完整計算過程";
+  const hasReferenceCalculations =
+    !includeReferenceCalculations &&
+    orderedRuns.some((run) =>
+      run.steps.some(
+        (step) =>
+          !isPrimaryCalculationStep(snapshot.case.taskCode, step.formulaCode),
+      ),
+    );
+  const calculationSectionTitle = hasReferenceCalculations
+    ? "本次計算任務過程"
+    : "完整計算過程";
   const calculationGuide = includeReferenceCalculations
     ? "採用值依規則取整；以下列出完整計算步驟。"
     : "採用值依規則取整；以下僅列本次計算任務的計算步驟。";

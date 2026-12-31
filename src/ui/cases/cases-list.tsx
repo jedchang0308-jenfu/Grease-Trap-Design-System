@@ -5,7 +5,11 @@ import {
 } from "@/infrastructure/data/platform-api";
 import type { CaseRecord } from "@/infrastructure/data/case-store";
 import { Link } from "react-router-dom";
-import { deleteCaseGroup, listCases } from "@/application/cases/repository";
+import {
+  deleteCaseGroup,
+  filterCases,
+  listCases,
+} from "@/application/cases/repository";
 import { toProblem } from "@/application/problem";
 import {
   calculationModeDisplay,
@@ -13,6 +17,7 @@ import {
 } from "@/domain/rules/source-display";
 import { RuntimeError, type UiProblem } from "@/ui/components/runtime-error";
 import { StatusBadge } from "@/ui/components/status-badge";
+import { formatDate } from "./format-date";
 
 type SummaryRow = Pick<
   CaseRecord,
@@ -103,20 +108,10 @@ export function CasesList() {
     };
   }, [load]);
 
-  const term = search.toLocaleLowerCase("zh-Hant");
-  const visible = platform
-    ? items.filter(
-        (item) =>
-          (!term ||
-            [item.customer, item.case_no, item.title].some((value) =>
-              value.toLocaleLowerCase("zh-Hant").includes(term),
-            )) &&
-          (!mode || item.mode === mode) &&
-          (!status ||
-            item.lifecycle_status === status ||
-            item.calculation_status === status),
-      )
-    : items;
+  const visible =
+    platform && (search || mode || status)
+      ? filterCases(items, { search, mode, status })
+      : items;
 
   async function deleteCase(item: SummaryRow) {
     const displayTitle = item.title.trim() || item.case_no;
@@ -268,11 +263,7 @@ export function CasesList() {
                         }
                       />
                     </td>
-                    <td data-label="最後更新">
-                      {new Date(item.updated_at).toLocaleString("zh-TW", {
-                        timeZone: "Asia/Taipei",
-                      })}
-                    </td>
+                    <td data-label="最後更新">{formatDate(item.updated_at)}</td>
                     <td data-label="操作">
                       {[
                         "ISSUED",

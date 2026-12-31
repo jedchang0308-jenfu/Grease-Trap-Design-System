@@ -386,20 +386,12 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
     return () => window.clearTimeout(timeout);
   }, [load]);
 
-  const latestResults = useMemo(() => {
-    const map: Partial<Record<"CURRENT_QG" | "LEGACY_QV", PersistedResult>> =
-      {};
-    for (const result of item?.calculations ?? [])
-      if (!map[result.track]) map[result.track] = result;
-    return map;
-  }, [item]);
-
   const designResultRuns = useMemo(
     () =>
       calculationTrackOrder
-        .map((track) => latestResults[track])
+        .map((track) => item?.calculations.find((run) => run.track === track))
         .filter((result): result is PersistedResult => Boolean(result)),
-    [latestResults],
+    [item],
   );
   async function calculate(event: FormEvent) {
     event.preventDefault();
@@ -1367,24 +1359,18 @@ function DualComparisonFields({
   const factorFallback = diningType
     ? "此餐飲種類沒有可用的對應來源值"
     : "請先選擇餐飲種類";
-  let currentAreaTotal: Decimal | null = null;
-  if (current.diningArea.trim() && current.kitchenArea.trim()) {
+  const { diningArea, kitchenArea } = current;
+  const currentN0 = useMemo(() => {
+    if (!areaTask || !diningType || !diningArea.trim() || !kitchenArea.trim())
+      return;
     try {
-      const area = new Decimal(current.diningArea).plus(current.kitchenArea);
-      if (area.isFinite() && area.gt(0)) currentAreaTotal = area;
+      const area = new Decimal(diningArea).plus(kitchenArea);
+      if (area.isFinite() && area.gt(0))
+        return resolveN0(diningType, area).value.toString();
     } catch {
-      currentAreaTotal = null;
+      return undefined;
     }
-  }
-  let currentN0: { value: string } | undefined;
-  if (areaTask && diningType && currentAreaTotal) {
-    try {
-      const resolved = resolveN0(diningType, currentAreaTotal);
-      currentN0 = { value: resolved.value.toString() };
-    } catch {
-      currentN0 = undefined;
-    }
-  }
+  }, [areaTask, diningType, diningArea, kitchenArea]);
   const areaConversionParameters = [
     {
       label: "n（餐位利用率）",
@@ -1393,7 +1379,7 @@ function DualComparisonFields({
     },
     {
       label: "n₀（補正餐位利用率）",
-      value: reverseTask ? "依候選面積查 A-36 表" : currentN0?.value,
+      value: reverseTask ? "依候選面積查 A-36 表" : currentN0,
       unit: calculationDisplayUnits.seatUtilization,
     },
   ];

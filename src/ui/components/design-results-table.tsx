@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   buildDesignResults,
   type ReportOutputCell,
@@ -48,7 +49,7 @@ function ResultCell({ cell }: { cell: ReportOutputCell }) {
   );
 }
 
-export function DesignResultsTable({
+export const DesignResultsTable = memo(function DesignResultsTable({
   mode,
   runs,
 }: {
@@ -102,4 +103,4 @@ export function DesignResultsTable({
       </table>
     </div>
   );
-}
+});

@@ -497,28 +497,27 @@ export function buildInputCompletenessBadges(
   return badges;
 }
 
-function formatNumber(value: string): string {
+const numberFormats = {
+  1: new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 1 }),
+  4: new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 4 }),
+};
+
+export function formatNumber(
+  value: string,
+  maximumFractionDigits: 1 | 4 = 4,
+): string {
   const numeric = Number(value);
   return Number.isFinite(numeric)
-    ? numeric.toLocaleString("zh-TW", { maximumFractionDigits: 4 })
+    ? numberFormats[maximumFractionDigits].format(numeric)
     : value;
 }
 
-function runForTrack(
-  runs: ReportOutputRun[],
-  track: CalculationTrack,
-): ReportOutputRun | undefined {
-  return runs.find((run) => run.track === track);
-}
-
 function valueCell(
-  runs: ReportOutputRun[],
-  track: CalculationTrack,
+  run: ReportOutputRun | undefined,
   key: string | null,
   unit: string,
   transform?: (value: string) => string,
 ): ReportOutputCell {
-  const run = runForTrack(runs, track);
   if (!run) return { state: "NOT_COMPLETED" };
   if (!key) return { state: "NOT_APPLICABLE" };
   const raw = run.adopted[key];
@@ -538,6 +537,8 @@ export function buildOutputRows(
   const tracks = reportTracksForMode(mode);
   const includesCurrent = tracks.includes("CURRENT_QG");
   const includesLegacy = tracks.includes("LEGACY_QV");
+  const current = runs.find((run) => run.track === "CURRENT_QG");
+  const legacy = runs.find((run) => run.track === "LEGACY_QV");
   const volumeToFlowOnly =
     runs.length > 0 &&
     runs.every((run) => run.methodCode === "LEGACY_FLOW_BY_EFFECTIVE_VOLUME");
@@ -554,8 +555,8 @@ export function buildOutputRows(
     rows.push({
       label: "計算流量 Q",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "qLpm", "L/min"),
-        valueCell(runs, "LEGACY_QV", "qLph", "L/min", (value) =>
+        valueCell(current, "qLpm", "L/min"),
+        valueCell(legacy, "qLph", "L/min", (value) =>
           formatNumber(new Decimal(value).div(60).toString()),
         ),
       ),
@@ -566,8 +567,8 @@ export function buildOutputRows(
     rows.push({
       label: "截留油脂及沉積殘留物量 G",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "gKg", "kg"),
-        valueCell(runs, "LEGACY_QV", null, ""),
+        valueCell(current, "gKg", "kg"),
+        valueCell(legacy, null, ""),
       ),
     });
   }
@@ -575,8 +576,8 @@ export function buildOutputRows(
     rows.push({
       label: "所需除油室有效容積 V",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", null, ""),
-        valueCell(runs, "LEGACY_QV", "effectiveVolumeL", "L"),
+        valueCell(current, null, ""),
+        valueCell(legacy, "effectiveVolumeL", "L"),
       ),
     });
   }
@@ -584,8 +585,8 @@ export function buildOutputRows(
     rows.push({
       label: "等效用餐人數上限",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "dinersEquivalentMax", "人/日"),
-        valueCell(runs, "LEGACY_QV", "dinersEquivalentMax", "人/餐"),
+        valueCell(current, "dinersEquivalentMax", "人/日"),
+        valueCell(legacy, "dinersEquivalentMax", "人/餐"),
       ),
     });
   }
@@ -593,8 +594,8 @@ export function buildOutputRows(
     rows.push({
       label: "等效服務面積上限",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "areaEquivalentMaxM2", "m²"),
-        valueCell(runs, "LEGACY_QV", "areaEquivalentMaxM2", "m²"),
+        valueCell(current, "areaEquivalentMaxM2", "m²"),
+        valueCell(legacy, "areaEquivalentMaxM2", "m²"),
       ),
     });
   }
