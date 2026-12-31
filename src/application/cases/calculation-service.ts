@@ -1,8 +1,5 @@
 import { AppProblem } from "@/application/problem";
-import {
-  deriveCaseStatus,
-  orchestrateCalculation,
-} from "@/domain/calculation/orchestration";
+import { orchestrateCalculation } from "@/domain/calculation/orchestration";
 import { ruleSnapshot, type RuleTrack } from "@/domain/rules/catalog";
 import { sha256 } from "@/domain/shared/canonical";
 import type {
@@ -118,17 +115,14 @@ export async function calculateCase(payload: unknown, context?: CaseContext) {
         });
       }
 
-      const status = deriveCaseStatus(
-        request.mode,
-        assessments.map((assessment) => assessment.status),
-      );
+      const { status, releaseEligible } = domainResult;
       const newVersion = caseRow.version + 1;
       const response = {
         requestId,
         caseId: request.caseId,
         revisionNo: caseRow.revision_no,
         status,
-        reportDraftEligible: status !== "BLOCKED",
+        reportDraftEligible: releaseEligible,
         caseVersion: newVersion,
       };
 

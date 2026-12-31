@@ -169,6 +169,50 @@ describe("report presentation model", () => {
     ]);
   });
 
+  it.each([
+    [
+      "CUR-DIN-Q",
+      ["N", "Wm'", "t", "k"],
+      ["人/日", "L/人", "min/日", "無單位"],
+    ],
+    [
+      "CUR-REV-N-Q",
+      ["Qcapacity", "t", "Wm'", "k"],
+      ["L/min", "min/日", "L/人", "無單位"],
+    ],
+    ["CUR-DIN-GU", ["N", "gu", "iu", "1000"], ["人/日", "g/人", "日", ""]],
+    [
+      "CUR-AREA-GU",
+      ["A", "gu", "n", "n0", "iu", "1000"],
+      ["m²", "g/(m²·日)", "人/(餐位·日)", "人/(餐位·日)", "日", ""],
+    ],
+    ["LEG-PERIOD-2", ["n", "q", "t"], ["人/餐", "L/(人·餐)", "h"]],
+    [
+      "LEG-REV-N",
+      ["6", "Veff", "t", "q", "k"],
+      ["", "L", "h", "L/(人·餐)", "無單位"],
+    ],
+    ["LEG-VOL-QH", ["6", "Veff"], ["1/h", "L"]],
+  ] as const)(
+    "preserves substitution order and units for %s",
+    (formulaCode, order, units) => {
+      const inputs = order.map((_, i) => String(i + 1));
+      const values = formulaValues({
+        sequence: 1,
+        formulaCode,
+        expression: "",
+        substitution: inputs.join(" × "),
+        result: "",
+        unit: "",
+        sourceRef: "TEST",
+      });
+
+      expect(values.map((entry) => entry.symbol)).toEqual(order);
+      expect(values.map((entry) => entry.value)).toEqual(inputs);
+      expect(values.map((entry) => entry.unit)).toEqual(units);
+    },
+  );
+
   it("presents effective-volume-to-flow inputs without treating volume as an output", () => {
     const groups = buildInputGroups(
       {

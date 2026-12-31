@@ -7,7 +7,10 @@ import type { CaseRecord } from "@/infrastructure/data/case-store";
 import { Link } from "react-router-dom";
 import { deleteCaseGroup, listCases } from "@/application/cases/repository";
 import { toProblem } from "@/application/problem";
-import { calculationModeDisplay } from "@/domain/rules/source-display";
+import {
+  calculationModeDisplay,
+  caseTaskLabels,
+} from "@/domain/rules/source-display";
 import { RuntimeError, type UiProblem } from "@/ui/components/runtime-error";
 import { StatusBadge } from "@/ui/components/status-badge";
 
@@ -27,15 +30,6 @@ type SummaryRow = Pick<
   | "updated_at"
 >;
 const platform = import.meta.env.VITE_APP_MODE === "platform";
-
-const taskLabels: Record<string, string> = {
-  T01_DINERS_TO_FLOW: "人數換算流量",
-  T02_DINERS_TO_DESIGN: "人數規劃設計需求",
-  T03_AREA_TO_FLOW: "面積換算流量",
-  T04_AREA_TO_DESIGN: "面積規劃設計需求",
-  T05_DESIGN_TO_DINERS_AND_AREA: "設備能力反推等效人數及面積上限",
-  T06_EFFECTIVE_VOLUME_TO_FLOW: "依有效容積換算流量（算法 A）",
-};
 
 const modeLabels: Record<string, string> = {
   LEGACY_QV: calculationModeDisplay.LEGACY_QV.label,
@@ -262,7 +256,7 @@ export function CasesList() {
                       </span>
                     </td>
                     <td data-label="計算任務／模式">
-                      {taskLabels[item.task_code] ?? item.task_code}
+                      {caseTaskLabels[item.task_code] ?? item.task_code}
                       <span className="case-meta">
                         {modeLabels[item.mode] ?? item.mode}
                       </span>

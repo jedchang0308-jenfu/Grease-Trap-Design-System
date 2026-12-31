@@ -3,6 +3,7 @@ import {
   basisForTrack,
   calculationTrackOrder,
   modeDisplayFor,
+  isAreaInputTask,
 } from "../rules/source-display";
 import {
   buildInputGroups,
@@ -393,8 +394,7 @@ function comparisonRows(
   const runA = snapshot.runs.find((run) => run.track === "LEGACY_QV");
   const runB = snapshot.runs.find((run) => run.track === "CURRENT_QG");
   const taskCode = snapshot.case.taskCode;
-  const areaTask =
-    taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN";
+  const areaTask = isAreaInputTask(taskCode);
   const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
   const currentInputs =
     snapshot.inputs !== null &&

@@ -25,11 +25,15 @@ import {
   calculationBasisDisplay,
   calculationModeDisplay,
   calculationTrackOrder,
+  caseTaskLabels,
+  isAreaInputTask,
 } from "@/domain/rules/source-display";
 import {
   currentAreaFactors,
   currentDinerFactors,
   currentSeatUtilization,
+  diningLabels,
+  diningTypes,
   legacySafetyFactors,
   type DiningType,
 } from "@/domain/rules/seed-data";
@@ -83,65 +87,6 @@ interface CaseDetail {
   assessments: Assessment[];
   reports: Array<{ id: string; status: string; reportNumber: string | null }>;
 }
-
-const diningOptions = [
-  ["CHINESE", "中餐"],
-  ["WESTERN", "西餐"],
-  ["JAPANESE", "和食"],
-  ["RAMEN", "拉麵"],
-  ["UDON_SOBA", "烏龍麵、蕎麥麵"],
-  ["LIGHT_MEAL", "簡餐"],
-  ["FOOD_COURT", "小吃、美食街"],
-  ["FAST_FOOD", "速食"],
-  ["FACTORY_CAFETERIA", "工廠員工餐廳"],
-  ["STUDENT_CAFETERIA", "學生餐廳"],
-  ["SCHOOL_LUNCH", "學校午餐"],
-] as const;
-
-type CurrentDiningType = DiningType;
-
-const diningLabels = Object.fromEntries(diningOptions) as Record<
-  CurrentDiningType,
-  string
->;
-
-// Keep this small client-side mirror in sync with seed-data.ts without pulling
-// the full rule payload into the workbench bundle.
-const currentDinerUseMinutes: Record<CurrentDiningType, string> = {
-  CHINESE: "720",
-  WESTERN: "720",
-  JAPANESE: "720",
-  RAMEN: "720",
-  UDON_SOBA: "720",
-  LIGHT_MEAL: "720",
-  FOOD_COURT: "720",
-  FAST_FOOD: "720",
-  FACTORY_CAFETERIA: "600",
-  STUDENT_CAFETERIA: "600",
-  SCHOOL_LUNCH: "480",
-};
-
-const currentAreaUseMinutes: Partial<Record<CurrentDiningType, string>> = {
-  CHINESE: "720",
-  WESTERN: "720",
-  JAPANESE: "720",
-  RAMEN: "720",
-  UDON_SOBA: "720",
-  LIGHT_MEAL: "720",
-  FOOD_COURT: "720",
-  FAST_FOOD: "720",
-  FACTORY_CAFETERIA: "600",
-  STUDENT_CAFETERIA: "600",
-};
-
-const taskLabels: Record<string, string> = {
-  T01_DINERS_TO_FLOW: "人數換算流量",
-  T02_DINERS_TO_DESIGN: "人數規劃設計需求",
-  T03_AREA_TO_FLOW: "面積換算流量",
-  T04_AREA_TO_DESIGN: "面積規劃設計需求",
-  T05_DESIGN_TO_DINERS_AND_AREA: "設備能力反推等效人數及面積上限",
-  T06_EFFECTIVE_VOLUME_TO_FLOW: "依有效容積換算流量（算法 A）",
-};
 
 type VisibleInputSourceType =
   | "案件資料"
@@ -686,7 +631,7 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
         <dl className="summary-grid">
           <div>
             <dt>計算任務</dt>
-            <dd>{taskLabels[item.task_code] ?? item.task_code}</dd>
+            <dd>{caseTaskLabels[item.task_code] ?? item.task_code}</dd>
           </div>
           <div>
             <dt>模式</dt>
@@ -863,6 +808,42 @@ function isReportReady(item: CaseDetail) {
   );
 }
 
+function DiningOptions() {
+  return (
+    <>
+      <option value="" disabled>
+        請選擇餐飲種類
+      </option>
+      {diningTypes.map((value) => (
+        <option value={value} key={value}>
+          {diningLabels[value]}
+        </option>
+      ))}
+    </>
+  );
+}
+
+function updateCurrentField(
+  taskCode: string,
+  previous: Record<string, string>,
+  key: string,
+  value: string,
+) {
+  const next = { ...previous, [key]: value };
+  if (
+    key === "diningType" &&
+    !isCurrentUseTimeOverride(
+      taskCode,
+      previous.diningType,
+      previous.actualUseMinutes,
+    )
+  ) {
+    next.actualUseMinutes =
+      getCurrentUseTimeTableDefault(taskCode, value) ?? "";
+  }
+  return next;
+}
+
 function CurrentFields({
   taskCode,
   values,
@@ -870,30 +851,9 @@ function CurrentFields({
   onSharedDiningAreaChange,
 }: FieldProps) {
   const set = (key: string, value: string) =>
-    setValues((previous) => {
-      if (key !== "diningType") return { ...previous, [key]: value };
-
-      const previousDefault = getCurrentUseTimeTableDefault(
-        taskCode,
-        previous.diningType,
-      );
-      const currentUseTime = previous.actualUseMinutes.trim();
-      const followsTable =
-        !currentUseTime || currentUseTime === previousDefault;
-      return {
-        ...previous,
-        diningType: value,
-        ...(followsTable
-          ? {
-              actualUseMinutes:
-                getCurrentUseTimeTableDefault(taskCode, value) ?? "",
-            }
-          : {}),
-      };
-    });
+    setValues((previous) => updateCurrentField(taskCode, previous, key, value));
   const reverse = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
-  const area =
-    taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN";
+  const area = isAreaInputTask(taskCode);
   const waterFactors = getCurrentWaterFactors(taskCode, values.diningType);
   return (
     <InputMatrix>
@@ -915,14 +875,7 @@ function CurrentFields({
         }
         required
       >
-        <option value="" disabled>
-          請選擇餐飲種類
-        </option>
-        {diningOptions.map(([value, label]) => (
-          <option value={value} key={value}>
-            {label}
-          </option>
-        ))}
+        <DiningOptions />
       </SelectField>
       {!area && !reverse ? (
         <NumberField
@@ -1017,17 +970,12 @@ function CurrentFields({
             diningType={values.diningType}
             taskCode={taskCode}
           />
-          <OptionalNumberField
+          <NumberField
+            required={false}
             id="actual-use-minutes"
             label="算法 B：每日廚房使用時間 t"
             unit="min/日"
             help={fieldHelp.actualUseMinutes}
-            reference={
-              <CurrentUseTimeSourceTable
-                diningType={values.diningType}
-                taskCode={taskCode}
-              />
-            }
             sourceType={
               isCurrentUseTimeOverride(
                 taskCode,
@@ -1039,7 +987,12 @@ function CurrentFields({
             }
             value={values.actualUseMinutes}
             onChange={(value) => set("actualUseMinutes", value)}
-          />
+          >
+            <CurrentUseTimeSourceTable
+              diningType={values.diningType}
+              taskCode={taskCode}
+            />
+          </NumberField>
           <CurrentUseTimeOverrideEffect
             diningType={values.diningType}
             taskCode={taskCode}
@@ -1051,6 +1004,37 @@ function CurrentFields({
   );
 }
 
+function DiningReferenceRows({
+  diningType,
+  children,
+}: {
+  diningType: string;
+  children: (value: DiningType) => ReactNode;
+}) {
+  return (
+    <tbody>
+      {diningTypes.map((value) => {
+        const selected = value === diningType;
+        return (
+          <tr
+            aria-current={selected ? "true" : undefined}
+            className={selected ? "reference-selected" : undefined}
+            key={value}
+          >
+            <th scope="row">
+              {diningLabels[value]}
+              {selected ? (
+                <span className="current-table-badge">目前選用</span>
+              ) : null}
+            </th>
+            {children(value)}
+          </tr>
+        );
+      })}
+    </tbody>
+  );
+}
+
 function CurrentUseTimeSourceTable({
   diningType,
   taskCode,
@@ -1058,7 +1042,6 @@ function CurrentUseTimeSourceTable({
   diningType: string;
   taskCode: string;
 }) {
-  const selectedDiningType = isDiningType(diningType) ? diningType : null;
   const { usesDinerMethod, usesAreaMethod } =
     getCurrentUseTimeMethods(taskCode);
   return (
@@ -1086,41 +1069,28 @@ function CurrentUseTimeSourceTable({
               </th>
             </tr>
           </thead>
-          <tbody>
-            {diningOptions.map(([value, label]) => {
-              const selected = value === selectedDiningType;
-              return (
-                <tr
-                  aria-current={selected ? "true" : undefined}
-                  className={selected ? "reference-selected" : undefined}
-                  key={value}
+          <DiningReferenceRows diningType={diningType}>
+            {(value) => (
+              <>
+                <td
+                  data-label={`人數法 A-37 t${
+                    usesDinerMethod ? "（本案採用）" : ""
+                  }`}
                 >
-                  <th scope="row">
-                    {label}
-                    {selected ? (
-                      <span className="current-table-badge">目前選用</span>
-                    ) : null}
-                  </th>
-                  <td
-                    data-label={`人數法 A-37 t${
-                      usesDinerMethod ? "（本案採用）" : ""
-                    }`}
-                  >
-                    {currentDinerUseMinutes[value]} min/日
-                  </td>
-                  <td
-                    data-label={`面積法 A-34～A-36 t${
-                      usesAreaMethod ? "（本案採用）" : ""
-                    }`}
-                  >
-                    {currentAreaUseMinutes[value]
-                      ? `${currentAreaUseMinutes[value]} min/日`
-                      : "不適用"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+                  {currentDinerFactors[value].t} min/日
+                </td>
+                <td
+                  data-label={`面積法 A-34～A-36 t${
+                    usesAreaMethod ? "（本案採用）" : ""
+                  }`}
+                >
+                  {currentAreaFactors[value]?.t
+                    ? `${currentAreaFactors[value]?.t} min/日`
+                    : "不適用"}
+                </td>
+              </>
+            )}
+          </DiningReferenceRows>
         </table>
       </div>
       <p>
@@ -1131,8 +1101,8 @@ function CurrentUseTimeSourceTable({
   );
 }
 
-function isDiningType(value: string): value is CurrentDiningType {
-  return diningOptions.some(([option]) => option === value);
+function isDiningType(value: string): value is DiningType {
+  return diningTypes.some((option) => option === value);
 }
 
 function CurrentUseTimeReference({
@@ -1177,8 +1147,7 @@ function getCurrentWaterFactors(
   const areaFactors = selectedDiningType
     ? currentAreaFactors[selectedDiningType]
     : null;
-  const areaTask =
-    taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN";
+  const areaTask = isAreaInputTask(taskCode);
   const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
 
   if (areaTask) {
@@ -1200,10 +1169,7 @@ function getCurrentUseTimeMethods(taskCode: string) {
       reverseTask ||
       taskCode === "T01_DINERS_TO_FLOW" ||
       taskCode === "T02_DINERS_TO_DESIGN",
-    usesAreaMethod:
-      reverseTask ||
-      taskCode === "T03_AREA_TO_FLOW" ||
-      taskCode === "T04_AREA_TO_DESIGN",
+    usesAreaMethod: reverseTask || isAreaInputTask(taskCode),
   };
 }
 
@@ -1215,11 +1181,11 @@ function buildCurrentUseTimeReference(taskCode: string, diningType: string) {
   const lines: string[] = [];
 
   if (usesDinerMethod) {
-    lines.push(`人數法 A-37：t=${currentDinerUseMinutes[diningType]} min/日`);
+    lines.push(`人數法 A-37：t=${currentDinerFactors[diningType].t} min/日`);
   }
 
   if (usesAreaMethod) {
-    const areaUseMinutes = currentAreaUseMinutes[diningType];
+    const areaUseMinutes = currentAreaFactors[diningType]?.t;
     lines.push(
       areaUseMinutes
         ? `面積法 A-34～A-36：t=${areaUseMinutes} min/日`
@@ -1243,14 +1209,14 @@ function getCurrentUseTimeTableDefault(
   if (!usesDinerMethod && !usesAreaMethod) return null;
 
   if (usesDinerMethod && usesAreaMethod) {
-    const dinerValue = currentDinerUseMinutes[diningType];
-    const areaValue = currentAreaUseMinutes[diningType];
+    const dinerValue = currentDinerFactors[diningType].t;
+    const areaValue = currentAreaFactors[diningType]?.t;
     return areaValue && dinerValue === areaValue ? dinerValue : null;
   }
 
   return usesAreaMethod
-    ? (currentAreaUseMinutes[diningType] ?? null)
-    : currentDinerUseMinutes[diningType];
+    ? (currentAreaFactors[diningType]?.t ?? null)
+    : currentDinerFactors[diningType].t;
 }
 
 function isCurrentUseTimeOverride(
@@ -1369,8 +1335,7 @@ function DualComparisonFields({
   onCurrentDiningAreaChange,
   readonly,
 }: DualComparisonFieldsProps) {
-  const areaTask =
-    taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN";
+  const areaTask = isAreaInputTask(taskCode);
   const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
   const volumeToFlow = taskCode === "T06_EFFECTIVE_VOLUME_TO_FLOW";
   const diningType = isDiningType(current.diningType)
@@ -1437,26 +1402,9 @@ function DualComparisonFields({
     : "未勾選同步：算法 A、B 分開保存。重新勾選時以最後修改的一側同步；進入本頁後尚未修改時，以算法 A 的值同步至算法 B。";
 
   const setCurrentField = (key: string, value: string) =>
-    setCurrent((previous) => {
-      if (key !== "diningType") return { ...previous, [key]: value };
-
-      const previousDefault = getCurrentUseTimeTableDefault(
-        taskCode,
-        previous.diningType,
-      );
-      const previousTime = previous.actualUseMinutes.trim();
-      const followsTable = !previousTime || previousTime === previousDefault;
-      return {
-        ...previous,
-        diningType: value,
-        ...(followsTable
-          ? {
-              actualUseMinutes:
-                getCurrentUseTimeTableDefault(taskCode, value) ?? "",
-            }
-          : {}),
-      };
-    });
+    setCurrent((previous) =>
+      updateCurrentField(taskCode, previous, key, value),
+    );
   const setLegacyField = (key: string, value: string) =>
     setLegacy((previous) => ({ ...previous, [key]: value }));
 
@@ -1529,14 +1477,7 @@ function DualComparisonFields({
                       )}
                       required
                     >
-                      <option value="" disabled>
-                        請選擇餐飲種類
-                      </option>
-                      {diningOptions.map(([value, label]) => (
-                        <option value={value} key={value}>
-                          {label}
-                        </option>
-                      ))}
+                      <DiningOptions />
                     </ComparisonSelectInput>
                   }
                 />
@@ -2057,8 +1998,7 @@ function LegacyFields({
     setValues((previous) => ({ ...previous, [key]: value }));
   const reverse = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
   const volumeToFlow = taskCode === "T06_EFFECTIVE_VOLUME_TO_FLOW";
-  const area =
-    taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN";
+  const area = isAreaInputTask(taskCode);
   if (volumeToFlow) {
     return (
       <InputMatrix>
@@ -2097,53 +2037,31 @@ function LegacyFields({
         />
       ) : null}
       {area ? (
-        <>
-          <NumberField
-            id="legacy-area"
-            label="用餐區面積（兩算法共用）"
-            unit="m²"
-            help={fieldHelp.legacyArea}
-            sourceType="案件資料"
-            value={values.areaM2}
-            onChange={onSharedDiningAreaChange}
-          />
-          <NumberField
-            id="legacy-density"
-            label="人數密度"
-            unit="人/m²"
-            help={fieldHelp.legacyDensity}
-            sourceType="工程選值"
-            value={values.dinerDensity}
-            onChange={(value) => set("dinerDensity", value)}
-          >
-            <LegacyWaterReference />
-          </NumberField>
-          <NumberField
-            id="legacy-turnover"
-            label="回轉率"
-            unit="次"
-            help={fieldHelp.legacyTurnover}
-            sourceType="工程選值"
-            value={values.turnover}
-            onChange={(value) => set("turnover", value)}
-          >
-            <LegacyWaterReference />
-          </NumberField>
-        </>
+        <NumberField
+          id="legacy-area"
+          label="用餐區面積（兩算法共用）"
+          unit="m²"
+          help={fieldHelp.legacyArea}
+          sourceType="案件資料"
+          value={values.areaM2}
+          onChange={onSharedDiningAreaChange}
+        />
       ) : null}
       {reverse ? (
+        <NumberField
+          id="legacy-volume"
+          label="設備除油室有效容積 V"
+          unit="L"
+          help={fieldHelp.legacyVolume}
+          sourceType="設備資料"
+          value={values.effectiveVolumeL}
+          onChange={(value) => set("effectiveVolumeL", value)}
+        />
+      ) : null}
+      {area || reverse ? (
         <>
           <NumberField
-            id="legacy-volume"
-            label="設備除油室有效容積 V"
-            unit="L"
-            help={fieldHelp.legacyVolume}
-            sourceType="設備資料"
-            value={values.effectiveVolumeL}
-            onChange={(value) => set("effectiveVolumeL", value)}
-          />
-          <NumberField
-            id="legacy-density-rev"
+            id={reverse ? "legacy-density-rev" : "legacy-density"}
             label="人數密度"
             unit="人/m²"
             help={fieldHelp.legacyDensity}
@@ -2154,7 +2072,7 @@ function LegacyFields({
             <LegacyWaterReference />
           </NumberField>
           <NumberField
-            id="legacy-turnover-rev"
+            id={reverse ? "legacy-turnover-rev" : "legacy-turnover"}
             label="回轉率"
             unit="次"
             help={fieldHelp.legacyTurnover}
@@ -2270,6 +2188,7 @@ function NumberField({
   onChange,
   min = "0.000001",
   max,
+  required = true,
   children,
 }: {
   id: string;
@@ -2281,6 +2200,7 @@ function NumberField({
   onChange: (value: string) => void;
   min?: string;
   max?: string;
+  required?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -2299,49 +2219,7 @@ function NumberField({
           step="any"
           min={min}
           max={max}
-          required
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      </InputWithUnit>
-    </InputMatrixRow>
-  );
-}
-
-function OptionalNumberField({
-  id,
-  label,
-  unit,
-  help,
-  reference,
-  sourceType,
-  value,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  unit: string;
-  help: FieldHelpContent;
-  reference?: ReactNode;
-  sourceType: VisibleInputSourceType;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <InputMatrixRow
-      id={id}
-      label={label}
-      help={help}
-      sourceType={sourceType}
-      reference={reference}
-    >
-      <InputWithUnit unit={unit}>
-        <input
-          id={id}
-          type="number"
-          inputMode="decimal"
-          step="any"
-          min="0.000001"
+          required={required}
           value={value}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -2936,7 +2814,6 @@ function CurrentWaterReference({
     unit?: string;
   }>;
 }) {
-  const selectedDiningType = isDiningType(diningType) ? diningType : null;
   const usesDinerMethod = activeFactors.some(
     (factor) => factor.label === "Wm′",
   );
@@ -2967,32 +2844,14 @@ function CurrentWaterReference({
               </th>
             </tr>
           </thead>
-          <tbody>
-            {diningOptions.map(([value, label]) => {
-              const selected = value === selectedDiningType;
-              return (
-                <tr
-                  aria-current={selected ? "true" : undefined}
-                  className={selected ? "reference-selected" : undefined}
-                  key={value}
-                >
-                  <th scope="row">
-                    {label}
-                    {selected ? (
-                      <span className="current-table-badge">目前選用</span>
-                    ) : null}
-                  </th>
-                  <td>
-                    {currentDinerFactors[value as CurrentDiningType].WmPrime}
-                  </td>
-                  <td>
-                    {currentAreaFactors[value as CurrentDiningType]?.Wm ??
-                      "不適用"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+          <DiningReferenceRows diningType={diningType}>
+            {(value) => (
+              <>
+                <td>{currentDinerFactors[value].WmPrime}</td>
+                <td>{currentAreaFactors[value]?.Wm ?? "不適用"}</td>
+              </>
+            )}
+          </DiningReferenceRows>
         </table>
       </div>
     </LookupReferenceSection>
@@ -3067,8 +2926,6 @@ function LegacySafetyFactorReference({ safetyClass }: { safetyClass: string }) {
 }
 
 function CurrentSafetyFactorReference({ diningType }: { diningType: string }) {
-  const selectedDiningType = isDiningType(diningType) ? diningType : null;
-
   return (
     <LookupReferenceSection title="算法 B 平均流量係數 k 參考表">
       <div className="reference-table-wrap">
@@ -3080,30 +2937,14 @@ function CurrentSafetyFactorReference({ diningType }: { diningType: string }) {
               <th scope="col">面積法 k</th>
             </tr>
           </thead>
-          <tbody>
-            {diningOptions.map(([value, label]) => {
-              const selected = value === selectedDiningType;
-              return (
-                <tr
-                  aria-current={selected ? "true" : undefined}
-                  className={selected ? "reference-selected" : undefined}
-                  key={value}
-                >
-                  <th scope="row">
-                    {label}
-                    {selected ? (
-                      <span className="current-table-badge">目前選用</span>
-                    ) : null}
-                  </th>
-                  <td>{currentDinerFactors[value as CurrentDiningType].k}</td>
-                  <td>
-                    {currentAreaFactors[value as CurrentDiningType]?.k ??
-                      "不適用"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+          <DiningReferenceRows diningType={diningType}>
+            {(value) => (
+              <>
+                <td>{currentDinerFactors[value].k}</td>
+                <td>{currentAreaFactors[value]?.k ?? "不適用"}</td>
+              </>
+            )}
+          </DiningReferenceRows>
         </table>
       </div>
       <p>面積法不適用的餐飲種類會標示為「不適用」。</p>
@@ -3143,18 +2984,14 @@ function buildCurrentInput(taskCode: string, values: Record<string, string>) {
     values.selectionEvidence,
   );
   if (taskCode === "T05_DESIGN_TO_DINERS_AND_AREA")
-    return withOptional(
-      {
-        kind: "REVERSE",
-        ...baseWithSelectionNotes,
-        qCapacityLpm: values.qCapacityLpm,
-        gCapacityKg: values.gCapacityKg,
-        evidenceSource: values.evidenceSource,
-      },
-      "actualUseMinutes",
-      actualUseMinutes,
-    );
-  if (taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN")
+    return {
+      kind: "REVERSE",
+      ...baseWithSelectionNotes,
+      qCapacityLpm: values.qCapacityLpm,
+      gCapacityKg: values.gCapacityKg,
+      evidenceSource: values.evidenceSource,
+    };
+  if (isAreaInputTask(taskCode))
     return {
       kind: "AREA",
       ...baseWithSelectionNotes,
@@ -3230,7 +3067,7 @@ function buildLegacyInput(
       dinerDensity: values.dinerDensity,
       turnover: values.turnover,
     };
-  if (taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN")
+  if (isAreaInputTask(taskCode))
     return {
       kind: "AREA",
       ...base,
