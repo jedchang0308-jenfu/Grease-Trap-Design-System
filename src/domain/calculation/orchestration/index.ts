@@ -101,10 +101,6 @@ export interface OrchestrationResult {
   warnings: Warning[];
 }
 
-function requiredTracks(mode: CalculationMode): Track[] {
-  return calculationTracksForMode(mode);
-}
-
 export function deriveCaseStatus(
   mode: CalculationMode,
   statuses: TrackStatus[],
@@ -245,34 +241,34 @@ function executeLegacy(input?: LegacyCalculationInput): TrackExecution {
 export function orchestrateCalculation(
   input: OrchestrationInput,
 ): OrchestrationResult {
-  const tracks = requiredTracks(input.mode);
-  const executions = tracks.map((track) =>
-    track === "CURRENT_QG"
-      ? executeCurrent(input.currentInputs)
-      : executeLegacy(input.legacyInputs),
-  );
-  const status = deriveCaseStatus(
-    input.mode,
-    executions.map((execution) => execution.assessment.status),
-  );
+  const trackAssessments: TrackAssessment[] = [];
+  const warnings: Warning[] = [];
   const results: Partial<Record<Track, CurrentResult | LegacyResult>> = {};
   const methodCodes: string[] = [];
-  for (const { result, assessment } of executions) {
+  for (const track of calculationTracksForMode(input.mode)) {
+    const { result, assessment } =
+      track === "CURRENT_QG"
+        ? executeCurrent(input.currentInputs)
+        : executeLegacy(input.legacyInputs);
+    trackAssessments.push(assessment);
     if (result) {
       results[assessment.track] = result;
       methodCodes.push(result.methodCode);
+      warnings.push(...result.warnings);
     }
   }
+  const status = deriveCaseStatus(
+    input.mode,
+    trackAssessments.map((a) => a.status),
+  );
   return {
     taskCode: input.taskCode,
     mode: input.mode,
     methodCodes,
     status,
     releaseEligible: status !== "BLOCKED",
-    trackAssessments: executions.map((execution) => execution.assessment),
+    trackAssessments,
     results,
-    warnings: executions.flatMap(
-      (execution) => execution.result?.warnings ?? [],
-    ),
+    warnings,
   };
 }
