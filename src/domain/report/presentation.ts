@@ -260,7 +260,7 @@ const legacyInputFields: InputFieldDefinition[] = [
   },
 ];
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
@@ -278,10 +278,11 @@ function rowsFromFields(
   for (const field of fields) {
     if (field.show && !field.show(input)) continue;
     const raw = input[field.key];
-    if (!hasDisplayValue(raw)) continue;
+    const value = String(raw ?? "");
+    if (!value.trim()) continue;
     rows.push({
       label: field.label,
-      value: field.format ? field.format(raw) : String(raw),
+      value: field.format ? field.format(raw) : value,
       unit: field.unit,
       role: field.role,
       sourceNote: field.note?.(raw, input),
@@ -487,6 +488,8 @@ export function formatNumber(
   value: string,
   maximumFractionDigits: 1 | 4 = 4,
 ): string {
+  if (typeof value === "string" && /^(?:0|[1-9]\d{0,2})$/.test(value))
+    return value;
   const numeric = Number(value);
   return Number.isFinite(numeric)
     ? numberFormats[maximumFractionDigits].format(numeric)
@@ -520,6 +523,7 @@ export function buildOutputRows(
   const current = runs.find((run) => run.track === "CURRENT_QG");
   const legacy = runs.find((run) => run.track === "LEGACY_QV");
   const volumeToFlowOnly =
+    includesLegacy &&
     runs.length > 0 &&
     runs.every((run) => run.methodCode === "LEGACY_FLOW_BY_EFFECTIVE_VOLUME");
   const rows: ReportOutputRow[] = [];
