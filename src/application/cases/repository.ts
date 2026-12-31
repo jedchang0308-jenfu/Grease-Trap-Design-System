@@ -200,34 +200,45 @@ export async function createCase(
   return caseStore.create(record);
 }
 
-export async function listCases(
-  filters: {
-    search: string;
-    mode: string;
-    status: string;
-  },
-  context?: CaseContext,
-) {
+type CaseFilters = {
+  search: string;
+  mode: string;
+  status: string;
+};
+
+export function filterCases<
+  T extends Pick<
+    CaseRecord,
+    | "customer"
+    | "case_no"
+    | "title"
+    | "mode"
+    | "lifecycle_status"
+    | "calculation_status"
+  >,
+>(items: T[], { search, mode, status }: CaseFilters) {
+  const term = search.toLocaleLowerCase("zh-Hant");
+  return items.filter(
+    (item) =>
+      (!mode || item.mode === mode) &&
+      (!status ||
+        item.lifecycle_status === status ||
+        item.calculation_status === status) &&
+      (!term ||
+        [item.customer, item.case_no, item.title].some((value) =>
+          value.toLocaleLowerCase("zh-Hant").includes(term),
+        )),
+  );
+}
+
+export async function listCases(filters: CaseFilters, context?: CaseContext) {
   if (!context && import.meta.env.VITE_APP_MODE === "platform")
     return platformRequest<CaseRecord[]>(
       `/api/cases?${new URLSearchParams(filters)}`,
     );
   const { store: caseStore } = await resolveCaseContext(context);
   if (!context) await ensureCaseNumberMigration();
-  const search = filters.search.toLocaleLowerCase("zh-Hant");
-  return (await caseStore.list()).filter((record) => {
-    const matchesSearch =
-      !search ||
-      [record.customer, record.case_no, record.title].some((value) =>
-        value.toLocaleLowerCase("zh-Hant").includes(search),
-      );
-    const matchesMode = !filters.mode || record.mode === filters.mode;
-    const matchesStatus =
-      !filters.status ||
-      record.lifecycle_status === filters.status ||
-      record.calculation_status === filters.status;
-    return matchesSearch && matchesMode && matchesStatus;
-  });
+  return filterCases(await caseStore.list(), filters);
 }
 
 export async function getLatestCase(

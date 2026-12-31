@@ -7,10 +7,7 @@ import {
 import { toProblem, type ProblemDetails } from "@/application/problem";
 import { RuntimeError } from "@/ui/components/runtime-error";
 import { StatusBadge } from "@/ui/components/status-badge";
-
-function formatDate(value: string) {
-  return new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" });
-}
+import { formatDate } from "./format-date";
 
 export function CaseHistoryList({ caseId }: { caseId: string }) {
   const [history, setHistory] = useState<CaseHistoryList | null>(null);

@@ -81,7 +81,16 @@ export function resolveN0(
   diningType: DiningType,
   areaValue: Decimal.Value,
 ): N0Resolution {
-  const area = decimal(areaValue, "totalArea");
+  const result = lookupN0(diningType, decimal(areaValue, "totalArea"));
+  if (typeof result === "string")
+    throw new DomainInputError(result, ["totalArea"]);
+  return result;
+}
+
+function lookupN0(
+  diningType: DiningType,
+  area: Decimal,
+): N0Resolution | string {
   if (diningType === "CHINESE" && area.eq(610)) {
     return { value: new Decimal("3.4"), state: "SOURCE_EXCEPTION" };
   }
@@ -92,38 +101,27 @@ export function resolveN0(
       "diningType",
     ]);
 
-  const exactIndex = a36Areas.findIndex((point) => area.eq(point));
-  if (exactIndex >= 0) {
-    const exact = row[exactIndex];
-    if (exact === null)
-      throw new DomainInputError("所選面積落在 A-36 無來源數值區間。", [
-        "totalArea",
-      ]);
-    return { value: new Decimal(exact), state: "EXACT" };
+  const index = a36Areas.findIndex((point) => area.lte(point));
+  if (index < 0 || (index === 0 && area.lt(a36Areas[0])))
+    return "所選面積超出 A-36 可用來源範圍。";
+  const upperArea = a36Areas[index];
+  const upper = row[index];
+  if (area.eq(upperArea)) {
+    return upper === null
+      ? "所選面積落在 A-36 無來源數值區間。"
+      : { value: new Decimal(upper), state: "EXACT" };
   }
-
-  for (let index = 0; index < a36Areas.length - 1; index += 1) {
-    const lowerArea = a36Areas[index];
-    const upperArea = a36Areas[index + 1];
-    if (!area.gt(lowerArea) || !area.lt(upperArea)) continue;
-    const lower = row[index];
-    const upper = row[index + 1];
-    if (lower === null || upper === null) {
-      throw new DomainInputError("所選面積不可跨 A-36 空白或破折號區間內插。", [
-        "totalArea",
-      ]);
-    }
-    const ratio = area.minus(lowerArea).div(upperArea - lowerArea);
-    return {
-      value: new Decimal(lower).plus(
-        new Decimal(upper).minus(lower).mul(ratio),
-      ),
-      state: "INTERPOLATED",
-      lowerArea,
-      upperArea,
-    };
-  }
-  throw new DomainInputError("所選面積超出 A-36 可用來源範圍。", ["totalArea"]);
+  const lowerArea = a36Areas[index - 1];
+  const lower = row[index - 1];
+  if (lower === null || upper === null)
+    return "所選面積不可跨 A-36 空白或破折號區間內插。";
+  const ratio = area.minus(lowerArea).div(upperArea - lowerArea);
+  return {
+    value: new Decimal(lower).plus(new Decimal(upper).minus(lower).mul(ratio)),
+    state: "INTERPOLATED",
+    lowerArea,
+    upperArea,
+  };
 }
 
 export function calculateCurrentByDiners(
@@ -218,9 +216,10 @@ export function calculateCurrentByArea(
   const k = new Decimal(factors.k);
   const gu = new Decimal(factors.gu);
   const gb = new Decimal(factors.gb);
-  const q = area.mul(wm).mul(n.div(n0.value)).div(t).mul(k);
-  const guLoad = area.mul(gu).mul(n.div(n0.value)).mul(iu).div(1000);
-  const gbLoad = area.mul(gb).mul(n.div(n0.value)).mul(ib).div(1000);
+  const utilization = n.div(n0.value);
+  const q = area.mul(wm).mul(utilization).div(t).mul(k);
+  const guLoad = area.mul(gu).mul(utilization).mul(iu).div(1000);
+  const gbLoad = area.mul(gb).mul(utilization).mul(ib).div(1000);
   const g = guLoad.plus(gbLoad);
   const steps: CalculationStep[] = [];
   step(
@@ -342,31 +341,26 @@ export function reverseCurrentByCapacity(
     ? decimal(input.actualUseMinutes, "actualUseMinutes")
     : new Decimal(areaFactors.t);
   const n = new Decimal(nValue);
-  for (let tenth = 1; tenth <= 15000; tenth += 1) {
+  const load = new Decimal(areaFactors.gu)
+    .mul(iu)
+    .plus(new Decimal(areaFactors.gb).mul(ib));
+  // 由大到小逐一檢查，保留 A-36 空白區間及中餐 610 m² 特例。
+  for (let tenth = 15000; tenth > 0; tenth -= 1) {
     const area = new Decimal(tenth).div(10);
-    let n0: N0Resolution;
-    try {
-      n0 = resolveN0(input.diningType, area);
-    } catch {
-      continue;
-    }
+    const n0 = lookupN0(input.diningType, area);
+    if (typeof n0 === "string") continue;
+    const utilization = n.div(n0.value);
     const q = area
       .mul(areaFactors.Wm)
-      .mul(n.div(n0.value))
+      .mul(utilization)
       .div(areaT)
       .mul(areaFactors.k);
-    const g = area
-      .mul(n.div(n0.value))
-      .mul(
-        new Decimal(areaFactors.gu)
-          .mul(iu)
-          .plus(new Decimal(areaFactors.gb).mul(ib)),
-      )
-      .div(1000);
+    const g = area.mul(utilization).mul(load).div(1000);
     if (q.lt(qCapacity) && g.lt(gCapacity)) {
       areaMax = area;
       areaQ = q;
       areaG = g;
+      break;
     }
   }
 

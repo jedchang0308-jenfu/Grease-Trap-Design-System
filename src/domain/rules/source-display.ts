@@ -61,6 +61,19 @@ export const calculationModeDisplay: Record<
   },
 };
 
+export const caseTaskLabels: Record<string, string> = {
+  T01_DINERS_TO_FLOW: "人數換算流量",
+  T02_DINERS_TO_DESIGN: "人數規劃設計需求",
+  T03_AREA_TO_FLOW: "面積換算流量",
+  T04_AREA_TO_DESIGN: "面積規劃設計需求",
+  T05_DESIGN_TO_DINERS_AND_AREA: "設備能力反推等效人數及面積上限",
+  T06_EFFECTIVE_VOLUME_TO_FLOW: "依有效容積換算流量（算法 A）",
+};
+
+export function isAreaInputTask(taskCode: string) {
+  return taskCode === "T03_AREA_TO_FLOW" || taskCode === "T04_AREA_TO_DESIGN";
+}
+
 export function calculationTracksForMode(mode: string): CalculationTrack[] {
   if (mode === "CURRENT_QG") return ["CURRENT_QG"];
   if (mode === "LEGACY_QV") return ["LEGACY_QV"];

@@ -5,10 +5,7 @@ import { toProblem, type ProblemDetails } from "@/application/problem";
 import { RuntimeError } from "@/ui/components/runtime-error";
 import { StatusBadge } from "@/ui/components/status-badge";
 import type { CaseRecord } from "@/infrastructure/data/case-store";
-
-function formatDate(value: string) {
-  return new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" });
-}
+import { formatDate } from "./format-date";
 
 function JsonBlock({ label, value }: { label: string; value: unknown }) {
   return (

@@ -5,6 +5,7 @@ import {
   calculationTracksForMode,
   type CalculationTrack,
 } from "@/domain/rules/source-display";
+import { diningLabels } from "@/domain/rules/seed-data";
 import type { SnapshotRun } from "./types";
 import { calculationDisplayUnits } from "@/domain/shared/comparison-input-table";
 
@@ -79,26 +80,9 @@ interface InputFieldDefinition {
   show?: (input: Record<string, unknown>) => boolean;
 }
 
-interface FormulaValueDefinition {
-  symbol: string;
-  label: string;
-  unit: string;
-  role: FormulaValueRole;
-}
+type FormulaValueDefinition = Omit<FormulaValue, "value">;
 
-const diningTypeLabels: Record<string, string> = {
-  CHINESE: "中餐",
-  WESTERN: "西餐",
-  JAPANESE: "和食",
-  RAMEN: "拉麵",
-  UDON_SOBA: "烏龍麵、蕎麥麵",
-  LIGHT_MEAL: "簡餐",
-  FOOD_COURT: "小吃、美食街",
-  FAST_FOOD: "速食",
-  FACTORY_CAFETERIA: "工廠員工餐廳",
-  STUDENT_CAFETERIA: "學生餐廳",
-  SCHOOL_LUNCH: "學校午餐",
-};
+const diningTypeLabels: Readonly<Record<string, string>> = diningLabels;
 
 const currentInputFields: InputFieldDefinition[] = [
   {
@@ -378,25 +362,22 @@ export function buildInputGroups(
 ): ReportInputGroup[] {
   const payload = asRecord(inputs);
   if (!payload) return [];
-  return calculationTrackOrder
-    .filter((track) => completedTracks.includes(track))
-    .flatMap((track) => {
-      if (track !== "CURRENT_QG" && track !== "LEGACY_QV") return [];
-      const key = track === "CURRENT_QG" ? "currentInputs" : "legacyInputs";
-      const input = asRecord(payload[key]);
-      if (!input) return [];
-      const rows =
-        track === "CURRENT_QG"
-          ? rowsFromFields(input, currentInputFields)
-          : legacyRows(input);
-      return [
-        {
-          track,
-          sourceLabel: basisForTrack(track).shortLabel,
-          rows,
-        },
-      ];
-    });
+  return completedCalculationTracks(completedTracks).flatMap((track) => {
+    const key = track === "CURRENT_QG" ? "currentInputs" : "legacyInputs";
+    const input = asRecord(payload[key]);
+    if (!input) return [];
+    const rows =
+      track === "CURRENT_QG"
+        ? rowsFromFields(input, currentInputFields)
+        : legacyRows(input);
+    return [
+      {
+        track,
+        sourceLabel: basisForTrack(track).shortLabel,
+        rows,
+      },
+    ];
+  });
 }
 
 function completedCalculationTracks(
@@ -516,28 +497,27 @@ export function buildInputCompletenessBadges(
   return badges;
 }
 
-function formatNumber(value: string): string {
+const numberFormats = {
+  1: new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 1 }),
+  4: new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 4 }),
+};
+
+export function formatNumber(
+  value: string,
+  maximumFractionDigits: 1 | 4 = 4,
+): string {
   const numeric = Number(value);
   return Number.isFinite(numeric)
-    ? numeric.toLocaleString("zh-TW", { maximumFractionDigits: 4 })
+    ? numberFormats[maximumFractionDigits].format(numeric)
     : value;
 }
 
-function runForTrack(
-  runs: ReportOutputRun[],
-  track: CalculationTrack,
-): ReportOutputRun | undefined {
-  return runs.find((run) => run.track === track);
-}
-
 function valueCell(
-  runs: ReportOutputRun[],
-  track: CalculationTrack,
+  run: ReportOutputRun | undefined,
   key: string | null,
   unit: string,
   transform?: (value: string) => string,
 ): ReportOutputCell {
-  const run = runForTrack(runs, track);
   if (!run) return { state: "NOT_COMPLETED" };
   if (!key) return { state: "NOT_APPLICABLE" };
   const raw = run.adopted[key];
@@ -557,6 +537,8 @@ export function buildOutputRows(
   const tracks = reportTracksForMode(mode);
   const includesCurrent = tracks.includes("CURRENT_QG");
   const includesLegacy = tracks.includes("LEGACY_QV");
+  const current = runs.find((run) => run.track === "CURRENT_QG");
+  const legacy = runs.find((run) => run.track === "LEGACY_QV");
   const volumeToFlowOnly =
     runs.length > 0 &&
     runs.every((run) => run.methodCode === "LEGACY_FLOW_BY_EFFECTIVE_VOLUME");
@@ -573,8 +555,8 @@ export function buildOutputRows(
     rows.push({
       label: "計算流量 Q",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "qLpm", "L/min"),
-        valueCell(runs, "LEGACY_QV", "qLph", "L/min", (value) =>
+        valueCell(current, "qLpm", "L/min"),
+        valueCell(legacy, "qLph", "L/min", (value) =>
           formatNumber(new Decimal(value).div(60).toString()),
         ),
       ),
@@ -585,8 +567,8 @@ export function buildOutputRows(
     rows.push({
       label: "截留油脂及沉積殘留物量 G",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "gKg", "kg"),
-        valueCell(runs, "LEGACY_QV", null, ""),
+        valueCell(current, "gKg", "kg"),
+        valueCell(legacy, null, ""),
       ),
     });
   }
@@ -594,8 +576,8 @@ export function buildOutputRows(
     rows.push({
       label: "所需除油室有效容積 V",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", null, ""),
-        valueCell(runs, "LEGACY_QV", "effectiveVolumeL", "L"),
+        valueCell(current, null, ""),
+        valueCell(legacy, "effectiveVolumeL", "L"),
       ),
     });
   }
@@ -603,8 +585,8 @@ export function buildOutputRows(
     rows.push({
       label: "等效用餐人數上限",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "dinersEquivalentMax", "人/日"),
-        valueCell(runs, "LEGACY_QV", "dinersEquivalentMax", "人/餐"),
+        valueCell(current, "dinersEquivalentMax", "人/日"),
+        valueCell(legacy, "dinersEquivalentMax", "人/餐"),
       ),
     });
   }
@@ -612,8 +594,8 @@ export function buildOutputRows(
     rows.push({
       label: "等效服務面積上限",
       cells: cells(
-        valueCell(runs, "CURRENT_QG", "areaEquivalentMaxM2", "m²"),
-        valueCell(runs, "LEGACY_QV", "areaEquivalentMaxM2", "m²"),
+        valueCell(current, "areaEquivalentMaxM2", "m²"),
+        valueCell(legacy, "areaEquivalentMaxM2", "m²"),
       ),
     });
   }
@@ -630,234 +612,225 @@ export function buildDesignResults(
   };
 }
 
+const currentTerms = {
+  diners: {
+    symbol: "N",
+    label: "每日用餐人數",
+    unit: "人/日",
+    role: "本案條件",
+  },
+  waterPerDiner: {
+    symbol: "Wm'",
+    label: "每用餐人使用水量",
+    unit: "L/人",
+    role: "算法依據參數",
+  },
+  useMinutes: {
+    symbol: "t",
+    label: "每日廚房使用時間 t",
+    unit: "min/日",
+    role: "算法依據參數",
+  },
+  flowFactor: {
+    symbol: "k",
+    label: "平均流量係數 k",
+    unit: calculationDisplayUnits.dimensionless,
+    role: "算法依據參數",
+  },
+  greasePerDiner: {
+    symbol: "gu",
+    label: "每用餐人產生油脂量",
+    unit: "g/人",
+    role: "算法依據參數",
+  },
+  greaseDays: {
+    symbol: "iu",
+    label: "預定油脂清除週期",
+    unit: "日",
+    role: "本案條件",
+  },
+  gramsToKg: {
+    symbol: "1000",
+    label: "公克換公斤係數",
+    unit: "",
+    role: "算法依據參數",
+  },
+  sedimentPerDiner: {
+    symbol: "gb",
+    label: "每用餐人產生沉積殘留物量",
+    unit: "g/人",
+    role: "算法依據參數",
+  },
+  sedimentDays: {
+    symbol: "ib",
+    label: "預定沉積殘留物清除週期",
+    unit: "日",
+    role: "本案條件",
+  },
+  grease: { symbol: "Gu", label: "截留油脂量", unit: "kg", role: "計算中間值" },
+  sediment: {
+    symbol: "Gb",
+    label: "沉積殘留物量",
+    unit: "kg",
+    role: "計算中間值",
+  },
+  totalArea: {
+    symbol: "A",
+    label: "廚房及用餐區總面積 A",
+    unit: "m²",
+    role: "計算中間值",
+  },
+  utilization: {
+    symbol: "n",
+    label: "餐位利用率",
+    unit: calculationDisplayUnits.seatUtilization,
+    role: "算法依據參數",
+  },
+  adjustedUtilization: {
+    symbol: "n0",
+    label: "補正餐位利用率",
+    unit: calculationDisplayUnits.seatUtilization,
+    role: "算法依據參數",
+  },
+  flowCapacity: {
+    symbol: "Qcapacity",
+    label: "設備流量能力 Q",
+    unit: "L/min",
+    role: "本案條件",
+  },
+  greaseCapacity: {
+    symbol: "Gcapacity",
+    label: "設備油脂截留量 G",
+    unit: "kg",
+    role: "本案條件",
+  },
+} satisfies Record<string, FormulaValueDefinition>;
+
+const legacyTerms = {
+  safetyFactor: {
+    symbol: "k",
+    label: "安全係數 k",
+    unit: calculationDisplayUnits.dimensionless,
+    role: "算法依據參數",
+  },
+  waterPerMeal: {
+    symbol: "q",
+    label: "每人每餐產生污水量",
+    unit: "L/(人·餐)",
+    role: "算法依據參數",
+  },
+  hours: {
+    symbol: "t",
+    label: "每餐廚房污水持續流出時間",
+    unit: "h",
+    role: "本案條件",
+  },
+  density: {
+    symbol: "d",
+    label: "人數密度",
+    unit: "人/m²",
+    role: "算法依據參數",
+  },
+  turnover: { symbol: "r", label: "回轉率", unit: "次", role: "算法依據參數" },
+  hourlyFlow: {
+    symbol: "Qhour",
+    label: "計算流量 Q（每小時）",
+    unit: "L/h",
+    role: "計算中間值",
+  },
+  volumeFactor: {
+    symbol: "6",
+    label: "有效容積換算係數",
+    unit: "",
+    role: "算法依據參數",
+  },
+  effectiveVolume: {
+    symbol: "Veff",
+    label: "設備除油室有效容積 V",
+    unit: "L",
+    role: "本案條件",
+  },
+} satisfies Record<string, FormulaValueDefinition>;
+
 const formulaValueDefinitions: Record<string, FormulaValueDefinition[]> = {
   "CUR-DIN-Q": [
-    { symbol: "N", label: "每日用餐人數", unit: "人/日", role: "本案條件" },
-    {
-      symbol: "Wm'",
-      label: "每用餐人使用水量",
-      unit: "L/人",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "t",
-      label: "每日廚房使用時間 t",
-      unit: "min/日",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "k",
-      label: "平均流量係數 k",
-      unit: calculationDisplayUnits.dimensionless,
-      role: "算法依據參數",
-    },
+    currentTerms.diners,
+    currentTerms.waterPerDiner,
+    currentTerms.useMinutes,
+    currentTerms.flowFactor,
   ],
   "CUR-DIN-GU": [
-    { symbol: "N", label: "每日用餐人數", unit: "人/日", role: "本案條件" },
-    {
-      symbol: "gu",
-      label: "每用餐人產生油脂量",
-      unit: "g/人",
-      role: "算法依據參數",
-    },
-    { symbol: "iu", label: "預定油脂清除週期", unit: "日", role: "本案條件" },
-    { symbol: "1000", label: "公克換公斤係數", unit: "", role: "算法依據參數" },
+    currentTerms.diners,
+    currentTerms.greasePerDiner,
+    currentTerms.greaseDays,
+    currentTerms.gramsToKg,
   ],
   "CUR-DIN-GB": [
-    { symbol: "N", label: "每日用餐人數", unit: "人/日", role: "本案條件" },
-    {
-      symbol: "gb",
-      label: "每用餐人產生沉積殘留物量",
-      unit: "g/人",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "ib",
-      label: "預定沉積殘留物清除週期",
-      unit: "日",
-      role: "本案條件",
-    },
-    { symbol: "1000", label: "公克換公斤係數", unit: "", role: "算法依據參數" },
+    currentTerms.diners,
+    currentTerms.sedimentPerDiner,
+    currentTerms.sedimentDays,
+    currentTerms.gramsToKg,
   ],
-  "CUR-DIN-G": [
-    { symbol: "Gu", label: "截留油脂量", unit: "kg", role: "計算中間值" },
-    { symbol: "Gb", label: "沉積殘留物量", unit: "kg", role: "計算中間值" },
-  ],
+  "CUR-DIN-G": [currentTerms.grease, currentTerms.sediment],
   "CUR-AREA-A": [
     { symbol: "Ak", label: "廚房面積", unit: "m²", role: "本案條件" },
     { symbol: "Ad", label: "用餐區面積", unit: "m²", role: "本案條件" },
   ],
   "CUR-AREA-Q": [
-    {
-      symbol: "A",
-      label: "廚房及用餐區總面積 A",
-      unit: "m²",
-      role: "計算中間值",
-    },
+    currentTerms.totalArea,
     {
       symbol: "Wm",
       label: "每平方公尺每日使用水量",
       unit: "L/(m²·日)",
       role: "算法依據參數",
     },
-    {
-      symbol: "n",
-      label: "餐位利用率",
-      unit: calculationDisplayUnits.seatUtilization,
-      role: "算法依據參數",
-    },
-    {
-      symbol: "n0",
-      label: "補正餐位利用率",
-      unit: calculationDisplayUnits.seatUtilization,
-      role: "算法依據參數",
-    },
-    {
-      symbol: "t",
-      label: "每日廚房使用時間 t",
-      unit: "min/日",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "k",
-      label: "平均流量係數 k",
-      unit: calculationDisplayUnits.dimensionless,
-      role: "算法依據參數",
-    },
+    currentTerms.utilization,
+    currentTerms.adjustedUtilization,
+    currentTerms.useMinutes,
+    currentTerms.flowFactor,
   ],
   "CUR-AREA-GU": [
-    {
-      symbol: "A",
-      label: "廚房及用餐區總面積 A",
-      unit: "m²",
-      role: "計算中間值",
-    },
+    currentTerms.totalArea,
     {
       symbol: "gu",
       label: "每平方公尺每日產生油脂量",
       unit: "g/(m²·日)",
       role: "算法依據參數",
     },
-    {
-      symbol: "n",
-      label: "餐位利用率",
-      unit: calculationDisplayUnits.seatUtilization,
-      role: "算法依據參數",
-    },
-    {
-      symbol: "n0",
-      label: "補正餐位利用率",
-      unit: calculationDisplayUnits.seatUtilization,
-      role: "算法依據參數",
-    },
-    { symbol: "iu", label: "預定油脂清除週期", unit: "日", role: "本案條件" },
-    { symbol: "1000", label: "公克換公斤係數", unit: "", role: "算法依據參數" },
+    currentTerms.utilization,
+    currentTerms.adjustedUtilization,
+    currentTerms.greaseDays,
+    currentTerms.gramsToKg,
   ],
   "CUR-AREA-GB": [
-    {
-      symbol: "A",
-      label: "廚房及用餐區總面積 A",
-      unit: "m²",
-      role: "計算中間值",
-    },
+    currentTerms.totalArea,
     {
       symbol: "gb",
       label: "每平方公尺每日產生沉積殘留物量",
       unit: "g/(m²·日)",
       role: "算法依據參數",
     },
-    {
-      symbol: "n",
-      label: "餐位利用率",
-      unit: calculationDisplayUnits.seatUtilization,
-      role: "算法依據參數",
-    },
-    {
-      symbol: "n0",
-      label: "補正餐位利用率",
-      unit: calculationDisplayUnits.seatUtilization,
-      role: "算法依據參數",
-    },
-    {
-      symbol: "ib",
-      label: "預定沉積殘留物清除週期",
-      unit: "日",
-      role: "本案條件",
-    },
-    { symbol: "1000", label: "公克換公斤係數", unit: "", role: "算法依據參數" },
+    currentTerms.utilization,
+    currentTerms.adjustedUtilization,
+    currentTerms.sedimentDays,
+    currentTerms.gramsToKg,
   ],
-  "CUR-AREA-G": [
-    { symbol: "Gu", label: "截留油脂量", unit: "kg", role: "計算中間值" },
-    { symbol: "Gb", label: "沉積殘留物量", unit: "kg", role: "計算中間值" },
-  ],
+  "CUR-AREA-G": [currentTerms.grease, currentTerms.sediment],
   "CUR-REV-N-Q": [
-    {
-      symbol: "Qcapacity",
-      label: "設備流量能力 Q",
-      unit: "L/min",
-      role: "本案條件",
-    },
-    {
-      symbol: "t",
-      label: "每日廚房使用時間 t",
-      unit: "min/日",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "Wm'",
-      label: "每用餐人使用水量",
-      unit: "L/人",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "k",
-      label: "平均流量係數 k",
-      unit: calculationDisplayUnits.dimensionless,
-      role: "算法依據參數",
-    },
+    currentTerms.flowCapacity,
+    currentTerms.useMinutes,
+    currentTerms.waterPerDiner,
+    currentTerms.flowFactor,
   ],
   "CUR-REV-N-G": [
     { symbol: "1000", label: "公斤換公克係數", unit: "", role: "算法依據參數" },
-    {
-      symbol: "Gcapacity",
-      label: "設備油脂截留量 G",
-      unit: "kg",
-      role: "本案條件",
-    },
-    {
-      symbol: "gu",
-      label: "每用餐人產生油脂量",
-      unit: "g/人",
-      role: "算法依據參數",
-    },
-    { symbol: "iu", label: "預定油脂清除週期", unit: "日", role: "本案條件" },
-    {
-      symbol: "gb",
-      label: "每用餐人產生沉積殘留物量",
-      unit: "g/人",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "ib",
-      label: "預定沉積殘留物清除週期",
-      unit: "日",
-      role: "本案條件",
-    },
+    currentTerms.greaseCapacity,
+    currentTerms.greasePerDiner,
+    currentTerms.greaseDays,
+    currentTerms.sedimentPerDiner,
+    currentTerms.sedimentDays,
   ],
-  "CUR-REV-A": [
-    {
-      symbol: "Qcapacity",
-      label: "設備流量能力 Q",
-      unit: "L/min",
-      role: "本案條件",
-    },
-    {
-      symbol: "Gcapacity",
-      label: "設備油脂截留量 G",
-      unit: "kg",
-      role: "本案條件",
-    },
-  ],
+  "CUR-REV-A": [currentTerms.flowCapacity, currentTerms.greaseCapacity],
   "LEG-MEAN-Q": [
     {
       symbol: "baseQ",
@@ -865,58 +838,25 @@ const formulaValueDefinitions: Record<string, FormulaValueDefinition[]> = {
       unit: "L/h",
       role: "計算中間值",
     },
-    {
-      symbol: "k",
-      label: "安全係數 k",
-      unit: calculationDisplayUnits.dimensionless,
-      role: "算法依據參數",
-    },
+    legacyTerms.safetyFactor,
   ],
   "LEG-DIN-Q": [
     { symbol: "n", label: "每餐用餐人數", unit: "人/餐", role: "本案條件" },
-    {
-      symbol: "q",
-      label: "每人每餐產生污水量",
-      unit: "L/(人·餐)",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "t",
-      label: "每餐廚房污水持續流出時間",
-      unit: "h",
-      role: "本案條件",
-    },
-    {
-      symbol: "k",
-      label: "安全係數 k",
-      unit: calculationDisplayUnits.dimensionless,
-      role: "算法依據參數",
-    },
+    legacyTerms.waterPerMeal,
+    legacyTerms.hours,
+    legacyTerms.safetyFactor,
   ],
   "LEG-MEASURED-Q": [
     { symbol: "Qmeasured", label: "實測排水量", unit: "L", role: "本案條件" },
     { symbol: "t", label: "實測期間", unit: "h", role: "本案條件" },
-    {
-      symbol: "k",
-      label: "安全係數 k",
-      unit: calculationDisplayUnits.dimensionless,
-      role: "算法依據參數",
-    },
+    legacyTerms.safetyFactor,
   ],
   "LEG-AREA-N": [
     { symbol: "A", label: "用餐營業面積", unit: "m²", role: "本案條件" },
-    { symbol: "d", label: "人數密度", unit: "人/m²", role: "算法依據參數" },
-    { symbol: "r", label: "回轉率", unit: "次", role: "算法依據參數" },
+    legacyTerms.density,
+    legacyTerms.turnover,
   ],
-  "LEG-VEFF": [
-    {
-      symbol: "Qhour",
-      label: "計算流量 Q（每小時）",
-      unit: "L/h",
-      role: "計算中間值",
-    },
-    { symbol: "6", label: "有效容積換算係數", unit: "", role: "算法依據參數" },
-  ],
+  "LEG-VEFF": [legacyTerms.hourlyFlow, legacyTerms.volumeFactor],
   "LEG-VOL-QH": [
     {
       symbol: "6",
@@ -924,20 +864,10 @@ const formulaValueDefinitions: Record<string, FormulaValueDefinition[]> = {
       unit: "1/h",
       role: "算法依據參數",
     },
-    {
-      symbol: "Veff",
-      label: "設備除油室有效容積 V",
-      unit: "L",
-      role: "本案條件",
-    },
+    legacyTerms.effectiveVolume,
   ],
   "LEG-VOL-QM": [
-    {
-      symbol: "Qhour",
-      label: "計算流量 Q（每小時）",
-      unit: "L/h",
-      role: "計算中間值",
-    },
+    legacyTerms.hourlyFlow,
     {
       symbol: "60",
       label: "每小時分鐘數",
@@ -946,31 +876,11 @@ const formulaValueDefinitions: Record<string, FormulaValueDefinition[]> = {
     },
   ],
   "LEG-REV-N": [
-    { symbol: "6", label: "有效容積換算係數", unit: "", role: "算法依據參數" },
-    {
-      symbol: "Veff",
-      label: "設備除油室有效容積 V",
-      unit: "L",
-      role: "本案條件",
-    },
-    {
-      symbol: "t",
-      label: "每餐廚房污水持續流出時間",
-      unit: "h",
-      role: "本案條件",
-    },
-    {
-      symbol: "q",
-      label: "每人每餐產生污水量",
-      unit: "L/(人·餐)",
-      role: "算法依據參數",
-    },
-    {
-      symbol: "k",
-      label: "安全係數 k",
-      unit: calculationDisplayUnits.dimensionless,
-      role: "算法依據參數",
-    },
+    legacyTerms.volumeFactor,
+    legacyTerms.effectiveVolume,
+    legacyTerms.hours,
+    legacyTerms.waterPerMeal,
+    legacyTerms.safetyFactor,
   ],
   "LEG-REV-A": [
     {
@@ -979,8 +889,8 @@ const formulaValueDefinitions: Record<string, FormulaValueDefinition[]> = {
       unit: "人/餐",
       role: "計算中間值",
     },
-    { symbol: "d", label: "人數密度", unit: "人/m²", role: "算法依據參數" },
-    { symbol: "r", label: "回轉率", unit: "次", role: "算法依據參數" },
+    legacyTerms.density,
+    legacyTerms.turnover,
   ],
 };
 
@@ -988,18 +898,8 @@ function definitionsForFormula(formulaCode: string): FormulaValueDefinition[] {
   if (formulaCode.startsWith("LEG-PERIOD-")) {
     return [
       { symbol: "n", label: "該餐期用餐人數", unit: "人/餐", role: "本案條件" },
-      {
-        symbol: "q",
-        label: "每人每餐產生污水量",
-        unit: "L/(人·餐)",
-        role: "算法依據參數",
-      },
-      {
-        symbol: "t",
-        label: "每餐廚房污水持續流出時間",
-        unit: "h",
-        role: "本案條件",
-      },
+      legacyTerms.waterPerMeal,
+      legacyTerms.hours,
     ];
   }
   return formulaValueDefinitions[formulaCode] ?? [];

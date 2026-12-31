@@ -27,6 +27,13 @@ const reportableCalculationStatuses = new Set([
   "COMPLETE_WITH_REMINDER",
 ]);
 
+function hasReportableCalculation(item: CaseRecord) {
+  return (
+    previewableLifecycleStatuses.has(item.lifecycle_status) &&
+    reportableCalculationStatuses.has(item.calculation_status ?? "")
+  );
+}
+
 export async function previewReport(
   caseGroupId: string,
   context?: CaseContext,
@@ -36,10 +43,7 @@ export async function previewReport(
       `/api/cases/${caseGroupId}/reports/preview`,
     );
   const item = await getLatestCase(caseGroupId, context);
-  if (
-    !previewableLifecycleStatuses.has(item.lifecycle_status) ||
-    !reportableCalculationStatuses.has(item.calculation_status ?? "")
-  ) {
+  if (!hasReportableCalculation(item)) {
     throw new AppProblem({
       code: "REPORT_REQUIRES_CALCULATION",
       title: "報告草稿尚未可預覽",
@@ -92,10 +96,7 @@ export async function exportReportDraft(
           retryable: true,
         });
       }
-      if (
-        !previewableLifecycleStatuses.has(item.lifecycle_status) ||
-        !reportableCalculationStatuses.has(item.calculation_status ?? "")
-      ) {
+      if (!hasReportableCalculation(item)) {
         throw new AppProblem({
           code: "REPORT_REQUIRES_CALCULATION",
           title: "目前不能匯出報告草稿",
@@ -108,10 +109,11 @@ export async function exportReportDraft(
       const id = item.report_draft?.id ?? crypto.randomUUID();
       const reportNumber = REPORT_NUMBER_PLACEHOLDER;
       const snapshot = buildSnapshot(item, actor.displayName);
+      const preview = reportPreviewFromSnapshot(snapshot, {});
       const reportDraft = {
         id,
         reportNumber,
-        snapshotHash: sha256(snapshot),
+        snapshotHash: preview.snapshotHash,
         status: "DRAFT_EXPORTED" as const,
         snapshot,
         createdBy: actor.id,
@@ -125,10 +127,7 @@ export async function exportReportDraft(
           version: item.version + 1,
           updated_at: exportedAt,
         },
-        result: reportPreviewFromSnapshot(snapshot, {
-          ...reportDraft,
-          caseVersion: item.version + 1,
-        }),
+        result: { ...reportDraft, caseVersion: item.version + 1, ...preview },
       };
     },
     context,

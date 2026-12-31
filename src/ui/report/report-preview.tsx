@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   exportReportDraft,
   previewReport,
+  type ReportExport,
 } from "@/application/reports/report-service";
 import {
   historicalReportFileName,
@@ -39,6 +40,21 @@ export interface Preview {
 type PdfKind = "DRAFT" | "FORMAL";
 type ReportCalculationMode = "PURPOSE_ONLY" | "FULL";
 const useLocalPdfRenderer = import.meta.env.VITE_REPORT_PDF_LOCAL === "true";
+
+function previewAfterExport(source: Preview, exported: ReportExport): Preview {
+  return {
+    ...source,
+    version: exported.caseVersion,
+    reportNumber: exported.reportNumber,
+    snapshotHash: exported.snapshotHash,
+    exported: true,
+    html: exported.html,
+    formalHtml: exported.formalHtml,
+    htmlWithReferenceCalculations: exported.htmlWithReferenceCalculations,
+    formalHtmlWithReferenceCalculations:
+      exported.formalHtmlWithReferenceCalculations,
+  };
+}
 
 function selectedReportHtml(
   preview: Preview,
@@ -182,18 +198,7 @@ export function ReportPreview({
       let source = preview;
       if (!historical && kind === "FORMAL" && !source.exported) {
         const exported = await exportReportDraft(caseId, source.version);
-        source = {
-          ...source,
-          version: exported.caseVersion,
-          reportNumber: exported.reportNumber,
-          snapshotHash: exported.snapshotHash,
-          exported: true,
-          html: exported.html,
-          formalHtml: exported.formalHtml,
-          htmlWithReferenceCalculations: exported.htmlWithReferenceCalculations,
-          formalHtmlWithReferenceCalculations:
-            exported.formalHtmlWithReferenceCalculations,
-        };
+        source = previewAfterExport(source, exported);
         setFrameReady(false);
         setPreview(source);
       }
@@ -254,21 +259,7 @@ export function ReportPreview({
       setFrameReady(false);
       setPdfSavedPath(null);
       setPreview((current) =>
-        current
-          ? {
-              ...current,
-              version: exported.caseVersion,
-              reportNumber: exported.reportNumber,
-              snapshotHash: exported.snapshotHash,
-              exported: true,
-              html: exported.html,
-              formalHtml: exported.formalHtml,
-              htmlWithReferenceCalculations:
-                exported.htmlWithReferenceCalculations,
-              formalHtmlWithReferenceCalculations:
-                exported.formalHtmlWithReferenceCalculations,
-            }
-          : current,
+        current ? previewAfterExport(current, exported) : current,
       );
     } catch (error) {
       setProblem(toProblem(error, "報告草稿匯出未完成，請重新載入後再重試。"));
