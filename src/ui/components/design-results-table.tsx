@@ -85,7 +85,6 @@ export function DesignResultsTable({
                 <span>{row.label}</span>
                 {outputItemHelp[row.label] ? (
                   <FieldHelpButton
-                    ariaLabel={`${row.label}說明`}
                     help={outputItemHelp[row.label]}
                     showText={false}
                     title={row.label}

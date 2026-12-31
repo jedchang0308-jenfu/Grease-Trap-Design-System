@@ -2356,7 +2356,6 @@ function InputMatrixRow({
       <div className="input-matrix-control">{children}</div>
       <div className="input-matrix-help">
         <FieldHelpButton
-          ariaLabel={`${label}說明`}
           help={help}
           reference={reference}
           showText={false}
@@ -2530,7 +2529,6 @@ function ComparisonNumberInput({
           />
         </InputWithUnit>
         <FieldHelpButton
-          ariaLabel={`${label}說明`}
           help={help}
           reference={reference}
           showText={false}
@@ -2569,12 +2567,7 @@ function ComparisonTextInput({
           value={value}
           onChange={(event) => onChange(event.target.value)}
         />
-        <FieldHelpButton
-          ariaLabel={`${label}說明`}
-          help={help}
-          showText={false}
-          title={label}
-        />
+        <FieldHelpButton help={help} showText={false} title={label} />
       </div>
     </div>
   );
@@ -2614,12 +2607,7 @@ function ComparisonBasisTextarea({
           placeholder={placeholder}
           onChange={(event) => onChange(event.target.value)}
         />
-        <FieldHelpButton
-          ariaLabel={`${label}說明`}
-          help={help}
-          showText={false}
-          title={label}
-        />
+        <FieldHelpButton help={help} showText={false} title={label} />
       </div>
     </div>
   );
@@ -2660,7 +2648,6 @@ function ComparisonSelectInput({
           {children}
         </select>
         <FieldHelpButton
-          ariaLabel={`${label}說明`}
           help={help}
           reference={reference}
           showText={false}
@@ -2711,7 +2698,6 @@ function ComparisonFactorList({
         )}
       </div>
       <FieldHelpButton
-        ariaLabel={`${label}說明`}
         help={help}
         reference={reference}
         showText={false}
@@ -2738,12 +2724,7 @@ function ComparisonStaticCell({
     >
       <span>{children}</span>
       {help && label ? (
-        <FieldHelpButton
-          ariaLabel={`${label}說明`}
-          help={help}
-          showText={false}
-          title={label}
-        />
+        <FieldHelpButton help={help} showText={false} title={label} />
       ) : null}
     </div>
   );
