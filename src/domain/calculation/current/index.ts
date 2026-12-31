@@ -103,8 +103,12 @@ function lookupN0(
   area: Decimal,
   index = upperIndex(area),
   segments?: Segment[],
+  tenth?: number,
 ): N0Resolution | string {
-  if (diningType === "CHINESE" && area.eq(610)) {
+  if (
+    diningType === "CHINESE" &&
+    (tenth === undefined ? area.eq(610) : tenth === 6100)
+  ) {
     return { value: new Decimal("3.4"), state: "SOURCE_EXCEPTION" };
   }
 
@@ -118,7 +122,7 @@ function lookupN0(
     return "所選面積超出 A-36 可用來源範圍。";
   const upperArea = a36Areas[index];
   const upper = row[index];
-  if (area.eq(upperArea)) {
+  if (tenth === undefined ? area.eq(upperArea) : tenth === upperArea * 10) {
     return upper === null
       ? "所選面積落在 A-36 無來源數值區間。"
       : { value: new Decimal(upper), state: "EXACT" };
@@ -344,9 +348,7 @@ export function reverseCurrentByCapacity(
     .div(new Decimal(factors.gu).mul(iu).plus(new Decimal(factors.gb).mul(ib)));
   const control = nByQ.comparedTo(nByG);
   const dinerMin = control <= 0 || nByQ.isNaN() ? nByQ : nByG;
-  const dinerMax = dinerMin.isInteger()
-    ? dinerMin.minus(1).floor()
-    : dinerMin.floor();
+  const dinerMax = dinerMin.isInteger() ? dinerMin.minus(1) : dinerMin.floor();
 
   let areaMax: Decimal | null = null;
   let areaQ: Decimal | null = null;
@@ -360,19 +362,25 @@ export function reverseCurrentByCapacity(
   const water = new Decimal(areaFactors.Wm);
   const peak = new Decimal(areaFactors.k);
   // 上界空白的區間沒有有效內插值，保留中餐 610 m² 特例及下一個端點。
+  const special = input.diningType === "CHINESE" ? 6100 : 0;
   const segments: Segment[] = [];
+  let previous: Decimal | undefined, utilization: Decimal | undefined;
   let index = a36Areas.length - 1;
   for (let tenth = 15000; tenth >= a36Areas[0] * 10; tenth--) {
     if (index && tenth === a36Areas[index - 1] * 10) index--;
-    if (
-      row?.[index] === null &&
-      !(input.diningType === "CHINESE" && tenth === 6100)
-    )
+    if (row?.[index] === null && tenth !== special) {
+      if (!index) break;
+      tenth =
+        Math.max(a36Areas[index - 1] * 10, special < tenth ? special : 0) + 1;
       continue;
+    }
     const area = new Decimal(tenth / 10);
-    const n0 = lookupN0(input.diningType, area, index, segments);
+    const n0 = lookupN0(input.diningType, area, index, segments, tenth);
     if (typeof n0 === "string") continue;
-    const utilization = n.div(n0.value);
+    if (!utilization || n0.value !== previous) {
+      previous = n0.value;
+      utilization = n.div(previous);
+    }
     const q = area.mul(water).mul(utilization).div(areaT).mul(peak);
     if (!q.lt(qCapacity)) continue;
     const g = area.mul(utilization).mul(load).div(1000);

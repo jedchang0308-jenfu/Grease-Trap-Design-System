@@ -299,9 +299,8 @@ export function presentCase(record: CaseRecord) {
         },
       ]
     : [];
-  return {
-    ...structuredClone(record),
+  return Object.assign(structuredClone(record), {
     caseId: record.case_group_id,
     reports,
-  };
+  });
 }

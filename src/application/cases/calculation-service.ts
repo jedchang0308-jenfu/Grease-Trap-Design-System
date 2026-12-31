@@ -70,21 +70,13 @@ export async function calculateCase(payload: unknown, context?: CaseContext) {
         });
       }
 
-      const domainResult = orchestrateCalculation({
-        taskCode: request.taskCode,
-        mode: request.mode,
-        currentInputs: request.currentInputs,
-        legacyInputs: request.legacyInputs,
-      });
+      const domainResult = orchestrateCalculation(request);
       const now = new Date().toISOString();
-      const assessments: PersistedAssessment[] =
-        domainResult.trackAssessments.map((assessment) => ({
-          ...assessment,
-          assessedAt: now,
-        }));
+      const assessments: PersistedAssessment[] = [];
       const calculations: PersistedCalculation[] = [];
 
-      for (const assessment of assessments) {
+      for (const assessment of domainResult.trackAssessments) {
+        assessments.push({ ...assessment, assessedAt: now });
         const track = assessment.track as RuleTrack;
         const result = domainResult.results[track];
         if (!result || assessment.status !== "CALCULATED") continue;

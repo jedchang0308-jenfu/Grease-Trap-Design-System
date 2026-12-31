@@ -91,11 +91,19 @@ function validateSafetyFactor(
   return factor;
 }
 
+const historicalWarning = {
+  code: "HISTORICAL_METHOD",
+  severity: "INFO",
+  track: "LEGACY_QV",
+  message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
+} as const;
+
 function buildForwardResult(
   qHour: Decimal,
   steps: CalculationStep[],
   metadata: Record<string, unknown>,
 ): LegacyResult {
+  metadata.ruleSet = "RULE-LEGACY-QV@legacy.1";
   const qLph = steps[steps.length - 1].result;
   const volume = qHour.div(6);
   step(
@@ -121,15 +129,8 @@ function buildForwardResult(
       effectiveVolumeL: decimalString(ceilTenth(volume)),
     },
     steps,
-    warnings: [
-      {
-        code: "HISTORICAL_METHOD",
-        severity: "INFO",
-        track: "LEGACY_QV",
-        message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
-      },
-    ],
-    metadata: { ...metadata, ruleSet: "RULE-LEGACY-QV@legacy.1" },
+    warnings: [{ ...historicalWarning }],
+    metadata,
   };
 }
 
@@ -252,12 +253,9 @@ export function calculateLegacyByArea(input: LegacyByAreaInput): LegacyResult {
     steps,
   );
   result.methodCode = "LEGACY_BY_AREA";
-  result.metadata = {
-    ...result.metadata,
-    areaM2: area.toString(),
-    dinerDensity: density.toString(),
-    turnover: turnover.toString(),
-  };
+  result.metadata.areaM2 = area.toString();
+  result.metadata.dinerDensity = density.toString();
+  result.metadata.turnover = turnover.toString();
   return result;
 }
 
@@ -307,14 +305,7 @@ export function reverseLegacyByEffectiveVolume(
       areaEquivalentMaxM2: decimalString(areaMax),
     },
     steps,
-    warnings: [
-      {
-        code: "HISTORICAL_METHOD",
-        severity: "INFO",
-        track: "LEGACY_QV",
-        message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
-      },
-    ],
+    warnings: [{ ...historicalWarning }],
     metadata: {
       ruleSet: "RULE-LEGACY-QV@legacy.1",
       safetyFactor: k.toString(),
@@ -370,10 +361,7 @@ export function calculateLegacyFlowByEffectiveVolume(
     steps,
     warnings: [
       {
-        code: "HISTORICAL_METHOD",
-        severity: "INFO",
-        track: "LEGACY_QV",
-        message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
+        ...historicalWarning,
         details: { evidenceSource: input.evidenceSource },
       },
     ],
