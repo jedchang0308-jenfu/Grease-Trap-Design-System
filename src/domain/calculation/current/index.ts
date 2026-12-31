@@ -90,6 +90,7 @@ export function resolveN0(
 function lookupN0(
   diningType: DiningType,
   area: Decimal,
+  index = a36Areas.findIndex((point) => area.lte(point)),
 ): N0Resolution | string {
   if (diningType === "CHINESE" && area.eq(610)) {
     return { value: new Decimal("3.4"), state: "SOURCE_EXCEPTION" };
@@ -101,7 +102,6 @@ function lookupN0(
       "diningType",
     ]);
 
-  const index = a36Areas.findIndex((point) => area.lte(point));
   if (index < 0 || (index === 0 && area.lt(a36Areas[0])))
     return "所選面積超出 A-36 可用來源範圍。";
   const upperArea = a36Areas[index];
@@ -115,9 +115,16 @@ function lookupN0(
   const lower = row[index - 1];
   if (lower === null || upper === null)
     return "所選面積不可跨 A-36 空白或破折號區間內插。";
-  const ratio = area.minus(lowerArea).div(upperArea - lowerArea);
+  const value = new Decimal(lower);
   return {
-    value: new Decimal(lower).plus(new Decimal(upper).minus(lower).mul(ratio)),
+    value:
+      lower === upper
+        ? value
+        : value.plus(
+            new Decimal(upper)
+              .minus(lower)
+              .mul(area.minus(lowerArea).div(upperArea - lowerArea)),
+          ),
     state: "INTERPOLATED",
     lowerArea,
     upperArea,
@@ -329,25 +336,26 @@ export function reverseCurrentByCapacity(
   const nByG = gCapacity
     .mul(1000)
     .div(new Decimal(factors.gu).mul(iu).plus(new Decimal(factors.gb).mul(ib)));
-  const dinerMin = Decimal.min(nByQ, nByG);
-  const dinerMax = dinerMin.ceil().eq(dinerMin)
+  const control = nByQ.comparedTo(nByG);
+  const dinerMin = control <= 0 || nByQ.isNaN() ? nByQ : nByG;
+  const dinerMax = dinerMin.isInteger()
     ? dinerMin.minus(1).floor()
     : dinerMin.floor();
 
   let areaMax: Decimal | null = null;
   let areaQ: Decimal | null = null;
   let areaG: Decimal | null = null;
-  const areaT = input.actualUseMinutes
-    ? decimal(input.actualUseMinutes, "actualUseMinutes")
-    : new Decimal(areaFactors.t);
+  const areaT = input.actualUseMinutes ? dinerT : new Decimal(areaFactors.t);
   const n = new Decimal(nValue);
   const load = new Decimal(areaFactors.gu)
     .mul(iu)
     .plus(new Decimal(areaFactors.gb).mul(ib));
-  // 由大到小逐一檢查，保留 A-36 空白區間及中餐 610 m² 特例。
-  for (let tenth = 15000; tenth > 0; tenth -= 1) {
-    const area = new Decimal(tenth).div(10);
-    const n0 = lookupN0(input.diningType, area);
+  // 倒序沿 A-36 區間移動，仍逐一檢查十分位與中餐 610 m² 特例。
+  let index = a36Areas.length - 1;
+  for (let tenth = 15000; tenth >= a36Areas[0] * 10; tenth--) {
+    if (index && tenth === a36Areas[index - 1] * 10) index--;
+    const area = new Decimal(tenth / 10);
+    const n0 = lookupN0(input.diningType, area, index);
     if (typeof n0 === "string") continue;
     const utilization = n.div(n0.value);
     const q = area
@@ -355,8 +363,9 @@ export function reverseCurrentByCapacity(
       .mul(utilization)
       .div(areaT)
       .mul(areaFactors.k);
+    if (!q.lt(qCapacity)) continue;
     const g = area.mul(utilization).mul(load).div(1000);
-    if (q.lt(qCapacity) && g.lt(gCapacity)) {
+    if (g.lt(gCapacity)) {
       areaMax = area;
       areaQ = q;
       areaG = g;
@@ -364,13 +373,6 @@ export function reverseCurrentByCapacity(
     }
   }
 
-  const qControlsDiners = nByQ.lt(nByG);
-  const gControlsDiners = nByG.lt(nByQ);
-  const controllingCondition = qControlsDiners
-    ? "Q"
-    : gControlsDiners
-      ? "G"
-      : "Q_AND_G";
   const steps: CalculationStep[] = [];
   step(
     steps,
@@ -418,7 +420,7 @@ export function reverseCurrentByCapacity(
       dinersEquivalentMax: decimalString(dinerMax),
       areaEquivalentMaxM2: areaMax ? decimalString(floorTenth(areaMax)) : null,
     },
-    controllingCondition,
+    controllingCondition: control < 0 ? "Q" : control > 0 ? "G" : "Q_AND_G",
     steps,
     warnings: [
       {
@@ -447,11 +449,10 @@ export function calculateCurrentCompositeByDiners(
     ]);
   const results = candidates.map(calculateCurrentByDiners);
   const selected = results.reduce((best, candidate) => {
-    const bestQ = new Decimal(best.raw.qLpm!);
-    const candidateQ = new Decimal(candidate.raw.qLpm!);
-    const bestG = new Decimal(best.raw.gKg!);
-    const candidateG = new Decimal(candidate.raw.gKg!);
-    return candidateQ.gt(bestQ) || candidateG.gt(bestG) ? candidate : best;
+    return new Decimal(candidate.raw.qLpm!).gt(best.raw.qLpm!) ||
+      new Decimal(candidate.raw.gKg!).gt(best.raw.gKg!)
+      ? candidate
+      : best;
   });
   return { selected, candidates: results };
 }

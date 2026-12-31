@@ -109,9 +109,8 @@ export function deriveCaseStatus(
   mode: CalculationMode,
   statuses: TrackStatus[],
 ): CalculationStatus {
-  const calculated = statuses.filter(
-    (status) => status === "CALCULATED",
-  ).length;
+  let calculated = 0;
+  for (const status of statuses) if (status === "CALCULATED") calculated++;
   if (calculated === 0) return "BLOCKED";
   if (mode === "DUAL_COMPARISON" && calculated === 1)
     return "COMPLETE_WITH_REMINDER";
@@ -257,16 +256,17 @@ export function orchestrateCalculation(
     executions.map((execution) => execution.assessment.status),
   );
   const results: Partial<Record<Track, CurrentResult | LegacyResult>> = {};
-  for (const execution of executions) {
-    if (execution.result)
-      results[execution.assessment.track] = execution.result;
+  const methodCodes: string[] = [];
+  for (const { result, assessment } of executions) {
+    if (result) {
+      results[assessment.track] = result;
+      methodCodes.push(result.methodCode);
+    }
   }
   return {
     taskCode: input.taskCode,
     mode: input.mode,
-    methodCodes: executions.flatMap((execution) =>
-      execution.result ? [execution.result.methodCode] : [],
-    ),
+    methodCodes,
     status,
     releaseEligible: status !== "BLOCKED",
     trackAssessments: executions.map((execution) => execution.assessment),

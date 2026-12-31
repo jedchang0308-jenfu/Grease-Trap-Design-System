@@ -88,7 +88,7 @@ function validateSafetyFactor(
         : safetyClass === "C"
           ? ["1.2", "1.3"]
           : ["1.2", "1.3", "1.4", "1.5"];
-  if (!allowed.some((candidate) => factor.eq(candidate)))
+  if (!allowed.includes(factor.toString()))
     throw new DomainInputError("安全係數不在來源允許值內。", ["safetyFactor"]);
   return factor;
 }
@@ -248,10 +248,8 @@ export function calculateLegacyByArea(input: LegacyByAreaInput): LegacyResult {
     aggregation: "SINGLE_PERIOD",
   });
   result.methodCode = "LEGACY_BY_AREA";
-  result.steps = [
-    ...steps,
-    ...result.steps.map((item, index) => ({ ...item, sequence: index + 2 })),
-  ];
+  for (const item of result.steps) item.sequence++;
+  result.steps.unshift(steps[0]);
   result.metadata = {
     ...result.metadata,
     areaM2: area.toString(),
