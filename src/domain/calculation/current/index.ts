@@ -14,7 +14,6 @@ import {
   decimal,
   decimalString,
   DomainInputError,
-  floorTenth,
   sourceDisplayTenth,
   step,
   type CalculationStep,
@@ -87,10 +86,23 @@ export function resolveN0(
   return result;
 }
 
+function upperIndex(area: Decimal) {
+  let low = 0,
+    high: number = a36Areas.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (area.lte(a36Areas[mid])) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
+type Segment = { base: Decimal; delta?: Decimal };
 function lookupN0(
   diningType: DiningType,
   area: Decimal,
-  index = a36Areas.findIndex((point) => area.lte(point)),
+  index = upperIndex(area),
+  segments?: Segment[],
 ): N0Resolution | string {
   if (diningType === "CHINESE" && area.eq(610)) {
     return { value: new Decimal("3.4"), state: "SOURCE_EXCEPTION" };
@@ -102,7 +114,7 @@ function lookupN0(
       "diningType",
     ]);
 
-  if (index < 0 || (index === 0 && area.lt(a36Areas[0])))
+  if (index === a36Areas.length || (index === 0 && area.lt(a36Areas[0])))
     return "所選面積超出 A-36 可用來源範圍。";
   const upperArea = a36Areas[index];
   const upper = row[index];
@@ -115,16 +127,20 @@ function lookupN0(
   const lower = row[index - 1];
   if (lower === null || upper === null)
     return "所選面積不可跨 A-36 空白或破折號區間內插。";
-  const value = new Decimal(lower);
+  let segment = segments?.[index];
+  if (!segment) {
+    segment = {
+      base: new Decimal(lower),
+      delta: lower === upper ? undefined : new Decimal(upper).minus(lower),
+    };
+    if (segments) segments[index] = segment;
+  }
+  const { base, delta } = segment;
+  const value = delta
+    ? base.plus(delta.mul(area.minus(lowerArea).div(upperArea - lowerArea)))
+    : base;
   return {
-    value:
-      lower === upper
-        ? value
-        : value.plus(
-            new Decimal(upper)
-              .minus(lower)
-              .mul(area.minus(lowerArea).div(upperArea - lowerArea)),
-          ),
+    value,
     state: "INTERPOLATED",
     lowerArea,
     upperArea,
@@ -344,6 +360,7 @@ export function reverseCurrentByCapacity(
   const water = new Decimal(areaFactors.Wm);
   const peak = new Decimal(areaFactors.k);
   // 上界空白的區間沒有有效內插值，保留中餐 610 m² 特例及下一個端點。
+  const segments: Segment[] = [];
   let index = a36Areas.length - 1;
   for (let tenth = 15000; tenth >= a36Areas[0] * 10; tenth--) {
     if (index && tenth === a36Areas[index - 1] * 10) index--;
@@ -353,7 +370,7 @@ export function reverseCurrentByCapacity(
     )
       continue;
     const area = new Decimal(tenth / 10);
-    const n0 = lookupN0(input.diningType, area, index);
+    const n0 = lookupN0(input.diningType, area, index, segments);
     if (typeof n0 === "string") continue;
     const utilization = n.div(n0.value);
     const q = area.mul(water).mul(utilization).div(areaT).mul(peak);
@@ -397,6 +414,10 @@ export function reverseCurrentByCapacity(
       "A-34～A-36",
     );
   }
+  const adopted = {
+    dinersEquivalentMax: decimalString(dinerMax),
+    areaEquivalentMaxM2: areaMax ? decimalString(areaMax) : null,
+  };
   return {
     track: "CURRENT_QG",
     methodCode: "CURRENT_REVERSE_BY_CAPACITY",
@@ -404,16 +425,12 @@ export function reverseCurrentByCapacity(
     raw: {
       dinersByQ: decimalString(nByQ),
       dinersByG: decimalString(nByG),
-      dinersEquivalentMax: decimalString(dinerMax),
-      areaEquivalentMaxM2: areaMax ? decimalString(areaMax) : null,
+      ...adopted,
       qAtAreaMaxLpm: areaQ ? decimalString(areaQ) : null,
       gAtAreaMaxKg: areaG ? decimalString(areaG) : null,
     },
     sourceDisplay: {},
-    adopted: {
-      dinersEquivalentMax: decimalString(dinerMax),
-      areaEquivalentMaxM2: areaMax ? decimalString(floorTenth(areaMax)) : null,
-    },
+    adopted,
     controllingCondition: control < 0 ? "Q" : control > 0 ? "G" : "Q_AND_G",
     steps,
     warnings: [
