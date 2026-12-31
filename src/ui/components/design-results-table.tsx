@@ -4,7 +4,7 @@ import {
   type ReportOutputCell,
   type ReportOutputRun,
 } from "@/domain/report/presentation";
-import { basisForTrack } from "@/domain/rules/source-display";
+import { calculationBasisDisplay as basis } from "@/domain/rules/source-display";
 import {
   FieldHelpButton,
   type FieldHelpContent,
@@ -74,7 +74,7 @@ export const DesignResultsTable = memo(function DesignResultsTable({
             <th scope="col">輸出項目</th>
             {tracks.map((track) => (
               <th scope="col" key={track}>
-                {basisForTrack(track).shortLabel}
+                {basis[track].shortLabel}
               </th>
             ))}
           </tr>
@@ -93,7 +93,7 @@ export const DesignResultsTable = memo(function DesignResultsTable({
                 ) : null}
               </th>
               {tracks.map((track) => (
-                <td data-label={basisForTrack(track).shortLabel} key={track}>
+                <td data-label={basis[track].shortLabel} key={track}>
                   <ResultCell cell={row.cells[track]} />
                 </td>
               ))}

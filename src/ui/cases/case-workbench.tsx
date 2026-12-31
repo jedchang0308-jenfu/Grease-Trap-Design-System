@@ -260,16 +260,8 @@ const fieldHelp = {
   },
 } satisfies Record<string, FieldHelpContent>;
 
-export function CaseWorkbench({ caseId }: { caseId: string }) {
-  const navigate = useNavigate();
-  const [item, setItem] = useState<CaseDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [creatingRevision, setCreatingRevision] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [confirmingRevision, setConfirmingRevision] = useState(false);
-  const [problem, setProblem] = useState<UiProblem | null>(null);
-  const [current, setCurrent] = useState<Record<string, string>>({
+function initialCurrent(): Record<string, string> {
+  return {
     diningType: "",
     people: "100",
     greaseCleaningDays: "7",
@@ -282,8 +274,11 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
     actualUseMinutes: "",
     selectionBasis: "",
     selectionEvidence: "",
-  });
-  const [legacy, setLegacy] = useState<Record<string, string>>({
+  };
+}
+
+function initialLegacy(): Record<string, string> {
+  return {
     people: "100",
     qLitersPerPersonMeal: "30",
     operationHours: "5",
@@ -298,7 +293,20 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
     turnover: "5",
     effectiveVolumeL: "500",
     evidenceSource: "製造商提供設備有效容積資料",
-  });
+  };
+}
+
+export function CaseWorkbench({ caseId }: { caseId: string }) {
+  const navigate = useNavigate();
+  const [item, setItem] = useState<CaseDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [creatingRevision, setCreatingRevision] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmingRevision, setConfirmingRevision] = useState(false);
+  const [problem, setProblem] = useState<UiProblem | null>(null);
+  const [current, setCurrent] = useState(initialCurrent);
+  const [legacy, setLegacy] = useState(initialLegacy);
   const [diningAreaSyncEnabled, setDiningAreaSyncEnabled] = useState(true);
   const [lastEditedDiningAreaTrack, setLastEditedDiningAreaTrack] = useState<
     "legacy" | "current"
@@ -386,13 +394,15 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
     return () => window.clearTimeout(timeout);
   }, [load]);
 
-  const designResultRuns = useMemo(
-    () =>
-      calculationTrackOrder
-        .map((track) => item?.calculations.find((run) => run.track === track))
-        .filter((result): result is PersistedResult => Boolean(result)),
-    [item],
-  );
+  const designResultRuns = useMemo(() => {
+    const runs: PersistedResult[] = [];
+    if (item)
+      for (const track of calculationTrackOrder) {
+        const result = item.calculations.find((run) => run.track === track);
+        if (result) runs.push(result);
+      }
+    return runs;
+  }, [item]);
   async function calculate(event: FormEvent) {
     event.preventDefault();
     if (!item) return;
@@ -508,6 +518,7 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
     );
   }
 
+  const reportStage = reportStages.includes(item.lifecycle_status);
   const readonly = ["ISSUED", "SUPERSEDED"].includes(item.lifecycle_status);
   const currentEnabled = item.mode !== "LEGACY_QV";
   const legacyEnabled = item.mode !== "CURRENT_QG";
@@ -642,7 +653,7 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
             </dd>
           </div>
         </dl>
-        <NextAction item={item} placement="summary" />
+        {!reportStage && <NextAction item={item} />}
       </section>
 
       <form className="stack" onSubmit={calculate}>
@@ -735,8 +746,17 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
               </div>
             ) : null}
             <DesignResultsTable mode={item.mode} runs={designResultRuns} />
-            {isReportReady(item) ? (
-              <NextAction item={item} placement="result" />
+            {reportStage &&
+            (item.calculation_status === "COMPLETE" ||
+              item.calculation_status === "COMPLETE_WITH_REMINDER") ? (
+              <div className="next-action">
+                <Link
+                  className="button primary"
+                  to={`/cases/${item.caseId}/report`}
+                >
+                  預覽報告草稿
+                </Link>
+              </div>
             ) : null}
           </section>
         ) : null}
@@ -745,31 +765,9 @@ export function CaseWorkbench({ caseId }: { caseId: string }) {
   );
 }
 
-function NextAction({
-  item,
-  placement = "summary",
-}: {
-  item: CaseDetail;
-  placement?: "summary" | "result";
-}) {
-  if (isReportReady(item)) {
-    if (placement !== "result") return null;
-    return (
-      <div className="next-action">
-        <Link className="button primary" to={`/cases/${item.caseId}/report`}>
-          預覽報告草稿
-        </Link>
-      </div>
-    );
-  }
-  if (
-    ["CALCULATED", "REPORT_DRAFT", "IN_REVIEW", "REVIEWED"].includes(
-      item.lifecycle_status,
-    ) &&
-    placement !== "result"
-  ) {
-    return null;
-  }
+const reportStages = ["CALCULATED", "REPORT_DRAFT", "IN_REVIEW", "REVIEWED"];
+
+function NextAction({ item }: { item: CaseDetail }) {
   if (item.lifecycle_status === "ISSUED") {
     return (
       <div className="next-action">
@@ -787,17 +785,6 @@ function NextAction({
     );
   }
   return null;
-}
-
-function isReportReady(item: CaseDetail) {
-  return (
-    ["CALCULATED", "REPORT_DRAFT", "IN_REVIEW", "REVIEWED"].includes(
-      item.lifecycle_status,
-    ) &&
-    ["COMPLETE", "COMPLETE_WITH_REMINDER"].includes(
-      item.calculation_status ?? "",
-    )
-  );
 }
 
 const diningOptions = (
@@ -1031,8 +1018,7 @@ function CurrentUseTimeSourceTable({
   diningType: string;
   taskCode: string;
 }) {
-  const { usesDinerMethod, usesAreaMethod } =
-    getCurrentUseTimeMethods(taskCode);
+  const [usesDinerMethod, usesAreaMethod] = getCurrentUseTimeMethods(taskCode);
   return (
     <LookupReferenceSection title="算法 B 每日廚房使用時間 t 來源表">
       <div className="reference-table-wrap">
@@ -1108,7 +1094,7 @@ function CurrentUseTimeReference({
         {reference ? (
           <>
             <strong>{reference.heading}</strong>
-            <span>{reference.lines.join("；")}</span>
+            <span>{reference.text}</span>
             <small>
               {getCurrentUseTimeTableDefault(taskCode, diningType)
                 ? "欄位會帶入適用的來源表 t；可直接編輯為本案採用的每日廚房使用時間 t。"
@@ -1125,15 +1111,16 @@ function CurrentUseTimeReference({
   );
 }
 
+const dinerMethod = [true, false];
+const areaMethod = [false, true];
+const combinedMethod = [true, true];
+const neitherMethod = [false, false];
+
 function getCurrentUseTimeMethods(taskCode: string) {
-  const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
-  return {
-    usesDinerMethod:
-      reverseTask ||
-      taskCode === "T01_DINERS_TO_FLOW" ||
-      taskCode === "T02_DINERS_TO_DESIGN",
-    usesAreaMethod: reverseTask || isAreaInputTask(taskCode),
-  };
+  if (taskCode === "T05_DESIGN_TO_DINERS_AND_AREA") return combinedMethod;
+  if (taskCode === "T01_DINERS_TO_FLOW" || taskCode === "T02_DINERS_TO_DESIGN")
+    return dinerMethod;
+  return isAreaInputTask(taskCode) ? areaMethod : neitherMethod;
 }
 
 function buildCurrentUseTimeReference(
@@ -1142,30 +1129,19 @@ function buildCurrentUseTimeReference(
   separator = "：",
 ) {
   if (!isDiningType(diningType)) return null;
-  const { usesDinerMethod, usesAreaMethod } =
-    getCurrentUseTimeMethods(taskCode);
+  const [usesDinerMethod, usesAreaMethod] = getCurrentUseTimeMethods(taskCode);
   if (!usesDinerMethod && !usesAreaMethod) return null;
-  const lines: string[] = [];
-
-  if (usesDinerMethod) {
-    lines.push(
-      `人數法 A-37${separator}t=${currentDinerFactors[diningType].t} min/日`,
-    );
-  }
-
+  let text = usesDinerMethod
+    ? `人數法 A-37${separator}t=${currentDinerFactors[diningType].t} min/日`
+    : "";
   if (usesAreaMethod) {
     const areaUseMinutes = currentAreaFactors[diningType]?.t;
-    lines.push(
-      areaUseMinutes
-        ? `面積法 A-34～A-36${separator}t=${areaUseMinutes} min/日`
-        : "面積法 A-34～A-36：此餐飲種類無來源表 t 值",
-    );
+    if (text) text += "；";
+    text += areaUseMinutes
+      ? `面積法 A-34～A-36${separator}t=${areaUseMinutes} min/日`
+      : "面積法 A-34～A-36：此餐飲種類無來源表 t 值";
   }
-
-  return {
-    heading: diningLabels[diningType],
-    lines,
-  };
+  return { heading: diningLabels[diningType], text };
 }
 
 function getCurrentUseTimeTableDefault(
@@ -1173,8 +1149,7 @@ function getCurrentUseTimeTableDefault(
   diningType: string,
 ): string | null {
   if (!isDiningType(diningType)) return null;
-  const { usesDinerMethod, usesAreaMethod } =
-    getCurrentUseTimeMethods(taskCode);
+  const [usesDinerMethod, usesAreaMethod] = getCurrentUseTimeMethods(taskCode);
   if (!usesDinerMethod && !usesAreaMethod) return null;
 
   if (usesDinerMethod && usesAreaMethod) {
@@ -1224,9 +1199,7 @@ function CurrentUseTimeOverrideEffect({
     >
       <div className={`current-t-reference ${effect.tone}`} aria-live="polite">
         <strong>{effect.heading}</strong>
-        {effect.lines.map((line) => (
-          <span key={line}>{line}</span>
-        ))}
+        <span>{effect.text}</span>
         <small>{effect.note}</small>
       </div>
     </InputMatrixDetail>
@@ -1246,14 +1219,14 @@ function buildCurrentUseTimeOverrideEffect(
   if (!reference) {
     return {
       heading: "尚未判定",
-      lines: ["先選餐飲種類，系統才知道本案適用的來源表 t。"],
+      text: "先選餐飲種類，系統才知道本案適用的來源表 t。",
       note: "這個欄位僅調整算法 B 的每日廚房使用時間 t。",
       tone: "pending",
     };
   }
 
   const overrideValue = actualUseMinutes.trim();
-  const targetText = reference.lines.join("；");
+  const targetText = reference.text;
   const tableDefault = getCurrentUseTimeTableDefault(taskCode, diningType);
   if (!overrideValue || overrideValue === tableDefault) {
     return {
@@ -1261,7 +1234,7 @@ function buildCurrentUseTimeOverrideEffect(
         tableDefault && overrideValue
           ? "目前採用查表帶入值"
           : "目前採用來源表值",
-      lines: [`計算仍使用：${targetText}`],
+      text: `計算仍使用：${targetText}`,
       note:
         tableDefault && overrideValue
           ? "欄位目前帶入來源表預設值；修改後僅供本案計算使用。"
@@ -1274,7 +1247,7 @@ function buildCurrentUseTimeOverrideEffect(
 
   return {
     heading: "本案改用自訂每日廚房使用時間 t",
-    lines: [`${targetText} → 本案 t=${overrideValue} min/日`],
+    text: `${targetText} → 本案 t=${overrideValue} min/日`,
     note: "此值會代入給排水設計技術規範附錄第 5 點的流量 Q 公式與設備能力反推。",
     tone: "active",
   };
@@ -2667,25 +2640,24 @@ function ComparisonFactorList({
   help: FieldHelpContent;
   reference?: ReactNode;
 }) {
-  const available = factors.filter(
-    (factor): factor is { label: string; value: string; unit?: string } =>
-      Boolean(factor.value),
-  );
+  const cells = [];
+  for (const { label, value, unit } of factors) {
+    if (value)
+      cells.push(
+        <div key={label}>
+          <span>{comparisonWaterFactorLabels[label] ?? label}</span>
+          <output>{value}</output>
+          {unit ? <small>{unit}</small> : null}
+        </div>,
+      );
+  }
   return (
     <div className="comparison-control-main comparison-factor-help">
       <div className="comparison-factor-list">
-        {available.length === 0 ? (
-          <ComparisonStaticCell>{fallback}</ComparisonStaticCell>
+        {cells.length ? (
+          cells
         ) : (
-          available.map((factor) => (
-            <div key={factor.label}>
-              <span>
-                {comparisonWaterFactorLabels[factor.label] ?? factor.label}
-              </span>
-              <output>{factor.value}</output>
-              {factor.unit ? <small>{factor.unit}</small> : null}
-            </div>
-          ))
+          <ComparisonStaticCell>{fallback}</ComparisonStaticCell>
         )}
       </div>
       <FieldHelpButton
@@ -2825,11 +2797,11 @@ function CurrentWaterReference({
   );
 }
 
-function LegacySafetyFactorReference({ safetyClass }: { safetyClass: string }) {
-  const selectedClass = Object.hasOwn(legacySafetyFactors, safetyClass)
-    ? (safetyClass as keyof typeof legacySafetyFactors)
-    : null;
+const safetyClasses = Object.keys(
+  legacySafetyFactors,
+) as (keyof typeof legacySafetyFactors)[];
 
+function LegacySafetyFactorReference({ safetyClass }: { safetyClass: string }) {
   return (
     <LookupReferenceSection title="算法 A 安全係數 k 參考表">
       <div className="reference-table-wrap">
@@ -2842,12 +2814,8 @@ function LegacySafetyFactorReference({ safetyClass }: { safetyClass: string }) {
             </tr>
           </thead>
           <tbody>
-            {(
-              Object.keys(legacySafetyFactors) as Array<
-                keyof typeof legacySafetyFactors
-              >
-            ).map((category) => {
-              const selected = category === selectedClass;
+            {safetyClasses.map((category) => {
+              const selected = category === safetyClass;
               const forms = legacySafetyCategoryForms[category];
               return (
                 <tr
