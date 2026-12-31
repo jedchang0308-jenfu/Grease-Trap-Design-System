@@ -218,6 +218,8 @@ export function filterCases<
   >,
 >(items: T[], { search, mode, status }: CaseFilters) {
   const term = search.toLocaleLowerCase("zh-Hant");
+  const matches = (value: string) =>
+    value.toLocaleLowerCase("zh-Hant").includes(term);
   return items.filter(
     (item) =>
       (!mode || item.mode === mode) &&
@@ -225,9 +227,9 @@ export function filterCases<
         item.lifecycle_status === status ||
         item.calculation_status === status) &&
       (!term ||
-        [item.customer, item.case_no, item.title].some((value) =>
-          value.toLocaleLowerCase("zh-Hant").includes(term),
-        )),
+        matches(item.customer) ||
+        matches(item.case_no) ||
+        matches(item.title)),
   );
 }
 

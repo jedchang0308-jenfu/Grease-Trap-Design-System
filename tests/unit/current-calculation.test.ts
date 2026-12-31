@@ -79,6 +79,17 @@ describe("current Q/G official regression", () => {
     );
     expect(() => resolveN0("CHINESE", "609.9")).toThrow(/空白|來源範圍/);
     expect(() => resolveN0("CHINESE", "610.1")).toThrow(/空白|來源範圍/);
+    const maximum = (qCapacityLpm: number) =>
+      reverseCurrentByCapacity({
+        diningType: "CHINESE",
+        qCapacityLpm,
+        gCapacityKg: 164,
+        greaseCleaningDays: 7,
+        sedimentCleaningDays: 7,
+        evidenceSource: "QA fixture",
+      }).adopted.areaEquivalentMaxM2;
+    expect(maximum(567)).toBe("610");
+    expect(maximum(566)).toBe("400");
   });
 
   it("interpolates only between adjacent numeric points", () => {

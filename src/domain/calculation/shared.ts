@@ -67,7 +67,7 @@ export function sourceDisplayTenth(value: Decimal): Decimal {
 }
 
 export function decimalString(value: Decimal): string {
-  return value.toSignificantDigits(36).toString();
+  return (value.sd() <= 36 ? value : value.toSignificantDigits(36)).toString();
 }
 
 export function step(

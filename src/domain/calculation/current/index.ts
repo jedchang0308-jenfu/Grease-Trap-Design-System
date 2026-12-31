@@ -131,6 +131,14 @@ function lookupN0(
   };
 }
 
+function roundedLoads(
+  q: Decimal,
+  g: Decimal,
+  round: (value: Decimal) => Decimal,
+) {
+  return { qLpm: decimalString(round(q)), gKg: decimalString(round(g)) };
+}
+
 export function calculateCurrentByDiners(
   input: CurrentByDinersInput,
 ): CurrentResult {
@@ -142,10 +150,7 @@ export function calculateCurrentByDiners(
   const t = input.actualUseMinutes
     ? decimal(input.actualUseMinutes, "actualUseMinutes")
     : new Decimal(factors.t);
-  const wm = new Decimal(factors.WmPrime);
-  const k = new Decimal(factors.k);
-  const gu = new Decimal(factors.gu);
-  const gb = new Decimal(factors.gb);
+  const { WmPrime: wm, k, gu, gb } = factors;
   const q = people.mul(wm).div(t).mul(k);
   const guLoad = people.mul(gu).mul(iu).div(1000);
   const gbLoad = people.mul(gb).mul(ib).div(1000);
@@ -184,14 +189,8 @@ export function calculateCurrentByDiners(
     methodCode: "CURRENT_BY_DINERS",
     semantics: `${calculationBasisDisplay.CURRENT_QG.shortLabel}計算結果`,
     raw: { qLpm: decimalString(q), gKg: decimalString(g) },
-    sourceDisplay: {
-      qLpm: decimalString(sourceDisplayTenth(q)),
-      gKg: decimalString(sourceDisplayTenth(g)),
-    },
-    adopted: {
-      qLpm: decimalString(ceilTenth(q)),
-      gKg: decimalString(ceilTenth(g)),
-    },
+    sourceDisplay: roundedLoads(q, g, sourceDisplayTenth),
+    adopted: roundedLoads(q, g, ceilTenth),
     steps,
     warnings: [],
     metadata: {
@@ -219,10 +218,7 @@ export function calculateCurrentByArea(
   const t = input.actualUseMinutes
     ? decimal(input.actualUseMinutes, "actualUseMinutes")
     : new Decimal(factors.t);
-  const wm = new Decimal(factors.Wm);
-  const k = new Decimal(factors.k);
-  const gu = new Decimal(factors.gu);
-  const gb = new Decimal(factors.gb);
+  const { Wm: wm, k, gu, gb } = factors;
   const utilization = n.div(n0.value);
   const q = area.mul(wm).mul(utilization).div(t).mul(k);
   const guLoad = area.mul(gu).mul(utilization).mul(iu).div(1000);
@@ -294,14 +290,8 @@ export function calculateCurrentByArea(
       totalAreaM2: decimalString(area),
       n0: decimalString(n0.value),
     },
-    sourceDisplay: {
-      qLpm: decimalString(sourceDisplayTenth(q)),
-      gKg: decimalString(sourceDisplayTenth(g)),
-    },
-    adopted: {
-      qLpm: decimalString(ceilTenth(q)),
-      gKg: decimalString(ceilTenth(g)),
-    },
+    sourceDisplay: roundedLoads(q, g, sourceDisplayTenth),
+    adopted: roundedLoads(q, g, ceilTenth),
     steps,
     warnings,
     metadata: {
@@ -350,19 +340,23 @@ export function reverseCurrentByCapacity(
   const load = new Decimal(areaFactors.gu)
     .mul(iu)
     .plus(new Decimal(areaFactors.gb).mul(ib));
-  // 倒序沿 A-36 區間移動，仍逐一檢查十分位與中餐 610 m² 特例。
+  const row = currentN0Table[input.diningType];
+  const water = new Decimal(areaFactors.Wm);
+  const peak = new Decimal(areaFactors.k);
+  // 上界空白的區間沒有有效內插值，保留中餐 610 m² 特例及下一個端點。
   let index = a36Areas.length - 1;
   for (let tenth = 15000; tenth >= a36Areas[0] * 10; tenth--) {
     if (index && tenth === a36Areas[index - 1] * 10) index--;
+    if (
+      row?.[index] === null &&
+      !(input.diningType === "CHINESE" && tenth === 6100)
+    )
+      continue;
     const area = new Decimal(tenth / 10);
     const n0 = lookupN0(input.diningType, area, index);
     if (typeof n0 === "string") continue;
     const utilization = n.div(n0.value);
-    const q = area
-      .mul(areaFactors.Wm)
-      .mul(utilization)
-      .div(areaT)
-      .mul(areaFactors.k);
+    const q = area.mul(water).mul(utilization).div(areaT).mul(peak);
     if (!q.lt(qCapacity)) continue;
     const g = area.mul(utilization).mul(load).div(1000);
     if (g.lt(gCapacity)) {

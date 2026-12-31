@@ -129,30 +129,19 @@ function isPrimaryCalculationStep(
   return true;
 }
 
-function isPrimaryOutcomeStep(
-  taskCode: string,
-  step: SnapshotRun["steps"][number],
-  run: SnapshotRun,
-): boolean {
-  if (
-    taskCode === "T05_DESIGN_TO_DINERS_AND_AREA" &&
-    ["CUR-REV-N-Q", "CUR-REV-N-G"].includes(step.formulaCode)
-  ) {
-    const candidates = run.steps.filter((candidate) =>
-      ["CUR-REV-N-Q", "CUR-REV-N-G"].includes(candidate.formulaCode),
-    );
-    try {
-      const limitingValue = candidates
-        .map((candidate) => new Decimal(candidate.result))
-        .reduce((minimum, value) => Decimal.min(minimum, value));
-      return new Decimal(step.result).equals(limitingValue);
-    } catch {
-      return false;
+const dinerLimits = ["CUR-REV-N-Q", "CUR-REV-N-G"];
+function limitingDiners(run: SnapshotRun) {
+  try {
+    let limit: Decimal | undefined;
+    for (const step of run.steps) {
+      if (!dinerLimits.includes(step.formulaCode)) continue;
+      const value = new Decimal(step.result);
+      limit = limit ? Decimal.min(limit, value) : value;
     }
+    return limit;
+  } catch {
+    return undefined;
   }
-  return (primaryOutcomeFormulaCodesByTask[taskCode] ?? []).includes(
-    step.formulaCode,
-  );
 }
 
 const formulaSubscriptTokens: Record<
@@ -183,14 +172,17 @@ const formulaSubscriptTokens: Record<
   nEquivalentMax: { base: "n", subscript: "EquivalentMax" },
 };
 
+function formulaToken(token: string) {
+  const formatted = formulaSubscriptTokens[token];
+  if (!formatted) return escapeHtml(token);
+  return `${escapeHtml(formatted.base)}<sub>${escapeHtml(formatted.subscript)}</sub>${formatted.suffix ? escapeHtml(formatted.suffix) : ""}`;
+}
+
 function formulaMarkup(value: string): string {
+  if (/^[A-Za-z][A-Za-z0-9_']*$/.test(value)) return formulaToken(value);
   return value
     .split(/([A-Za-z][A-Za-z0-9_']*)/)
-    .map((token) => {
-      const formatted = formulaSubscriptTokens[token];
-      if (!formatted) return escapeHtml(token);
-      return `${escapeHtml(formatted.base)}<sub>${escapeHtml(formatted.subscript)}</sub>${formatted.suffix ? escapeHtml(formatted.suffix) : ""}`;
-    })
+    .map(formulaToken)
     .join("");
 }
 
@@ -503,51 +495,33 @@ function comparisonRows(
     }
     return undefined;
   };
-  const waterSourceNotes: string[] = [];
-  if (areaTask) {
-    const note = addWaterFormula("Wm", "Wm");
-    if (note) waterSourceNotes.push(note);
-    else if (areaFactors?.Wm)
-      algorithmBWaterLines.push({
-        label: "Wm",
-        value: areaFactors.Wm,
-        unit: "L/(m²·日)",
-      });
-  } else if (reverseTask) {
-    const dinerNote = addWaterFormula("Wm'", "Wm′");
-    if (dinerNote) waterSourceNotes.push(dinerNote);
-    else if (dinerFactors?.WmPrime)
-      algorithmBWaterLines.push({
-        label: "Wm′",
-        value: dinerFactors.WmPrime,
-        unit: "L/人",
-      });
+  const note = areaTask
+    ? addWaterFormula("Wm", "Wm")
+    : addWaterFormula("Wm'", "Wm′");
+  if (!areaTask && !note && dinerFactors?.WmPrime)
+    algorithmBWaterLines.push({
+      label: "Wm′",
+      value: dinerFactors.WmPrime,
+      unit: "L/人",
+    });
+  if ((areaTask && !note) || reverseTask) {
     if (areaFactors?.Wm)
       algorithmBWaterLines.push({
         label: "Wm",
         value: areaFactors.Wm,
         unit: "L/(m²·日)",
       });
-    else if (currentRuleAvailable)
+    else if (reverseTask && currentRuleAvailable)
       algorithmBWaterLines.push({
         label: "Wm（面積法）",
         value: "不適用此餐飲種類",
-      });
-  } else {
-    const note = addWaterFormula("Wm'", "Wm′");
-    if (note) waterSourceNotes.push(note);
-    else if (dinerFactors?.WmPrime)
-      algorithmBWaterLines.push({
-        label: "Wm′",
-        value: dinerFactors.WmPrime,
-        unit: "L/人",
       });
   }
   const currentRuleNote =
     algorithmB && currentRuleAvailable
       ? "給排水設計技術規範附錄第 5 點 來源表"
       : undefined;
-  const waterSourceNote = waterSourceNotes[0] ?? currentRuleNote;
+  const waterSourceNote = note ?? currentRuleNote;
   addRow(
     comparisonInputTableLabels.waterParameter,
     reportInputCell(algorithmA, "每人每餐產生污水量 q"),
@@ -880,6 +854,8 @@ function algorithmProcess(
   const usesActualMinutes =
     inputGroup?.track === "CURRENT_QG" &&
     inputGroup.rows.some((row) => row.label === "每日廚房使用時間 t");
+  const reverse = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
+  const limit = reverse ? limitingDiners(run) : undefined;
   let referenceDividerInserted = false;
   const stepsMarkup = run.steps
     .map((step, index) => {
@@ -891,7 +867,12 @@ function algorithmProcess(
           : "";
       if (divider) referenceDividerInserted = true;
       const comparison = stepComparisonValue(step);
-      const primaryOutcome = isPrimaryOutcomeStep(taskCode, step, run);
+      const primaryOutcome =
+        reverse && dinerLimits.includes(step.formulaCode)
+          ? limit?.equals(step.result)
+          : primaryOutcomeFormulaCodesByTask[taskCode]?.includes(
+              step.formulaCode,
+            );
       const relevanceClass = primary ? "is-primary" : "is-reference";
       const resultClass =
         primaryOutcome && !comparison ? " step-primary-result" : "";
@@ -913,17 +894,26 @@ function missingWorkflowBanner(snapshot: ReportSnapshotData): string {
   return `<div class="banner warning"><strong>本次只完成一份算法依據</strong><br>已完成：${escapeHtml(basisForTrack(completed).shortLabel)}。${missing.length ? `未完成：${escapeHtml(missing.join("、"))}；報告不會填入推測數字。` : ""}</div>`;
 }
 
+interface ReportOptions {
+  includeReferenceCalculations?: boolean;
+  provenance?: "REGENERATED_HISTORY" | "LEGACY_ISSUED";
+  legacyIssuedAt?: string;
+  legacyIssuedBy?: string;
+}
+
 export function renderReportHtml(
   snapshot: ReportSnapshotData,
   documentKind: ReportDocumentKind = "DRAFT",
-  options: {
-    includeReferenceCalculations?: boolean;
-    provenance?: "REGENERATED_HISTORY" | "LEGACY_ISSUED";
-    legacyIssuedAt?: string;
-    legacyIssuedBy?: string;
-  } = {},
-): string {
-  const isFormal = documentKind === "FORMAL";
+  options: ReportOptions = {},
+) {
+  const render = reportRenderer(snapshot, options);
+  return render(documentKind, snapshot.reportNumber);
+}
+
+export function reportRenderer(
+  snapshot: ReportSnapshotData,
+  options: ReportOptions,
+) {
   const includeReferenceCalculations =
     options.includeReferenceCalculations ?? false;
   const regeneratedHistory = options.provenance === "REGENERATED_HISTORY";
@@ -943,42 +933,8 @@ export function renderReportHtml(
   const calculationGuide = includeReferenceCalculations
     ? "採用值依規則取整；以下列出完整計算步驟。"
     : "採用值依規則取整；以下僅列本次計算任務的計算步驟。";
-  const reportNumber = isFormal
-    ? snapshot.reportNumber
-    : REPORT_NUMBER_PLACEHOLDER;
   const task = taskLabels[snapshot.case.taskCode] ?? "設計需求計算";
-  const reportTitleBase = isFormal
-    ? "油脂截留器設計計算報告"
-    : "油脂截留器設計計算報告草稿";
-  const reportTitle = legacyIssued
-    ? `${reportTitleBase}（舊系統已簽發紀錄）`
-    : regeneratedHistory
-      ? `${reportTitleBase}（歷史版本重新產生）`
-      : reportTitleBase;
   const versionLabel = `版本 ${snapshot.case.revisionNo}`;
-  const coverDocumentMeta = isFormal
-    ? `<p>報告編號：${escapeHtml(reportNumber)}</p><p>版次：${escapeHtml(versionLabel)}</p>`
-    : `<p>文件狀態：草稿</p>`;
-  const provenanceMarkup = legacyIssued
-    ? `<div class="banner warning historical-provenance"><strong>舊系統已簽發紀錄，僅供查閱</strong><br>依歷史報告快照產生的預覽。<br>原簽發時間：${escapeHtml(options.legacyIssuedAt)}；原簽發者：${escapeHtml(snapshot.schemaVersion === "1.0" ? snapshot.actors.issuedBy : options.legacyIssuedBy)}（${escapeHtml(options.legacyIssuedBy)}）${snapshot.schemaVersion === "1.0" ? `<br>原快照限制說明：${escapeHtml(snapshot.limitation)}` : ""}</div>`
-    : regeneratedHistory
-      ? `<div class="banner warning historical-provenance"><strong>歷史版本重新產生</strong><br>本文件使用保存的歷史資料套用目前版型重新產生，不是當時的原始 PDF。</div>`
-      : "";
-  const reportNumberHeader = isFormal
-    ? `"報告編號：" ${cssString(reportNumber)}`
-    : '"報告草稿"';
-  const reportVersionHeader = isFormal
-    ? `"版次：" ${cssString(versionLabel)}`
-    : '""';
-  const screenFooterStatus = regeneratedHistory
-    ? '<span class="screen-footer-page">歷史版本重新產生</span>'
-    : isFormal
-      ? '<span class="screen-footer-page">正式報告</span>'
-      : "";
-  const footerLogo = jenfuLogoDataUri();
-  const footerLogoRule = footerLogo
-    ? `background-image: url("${footerLogo}"); background-repeat: no-repeat; background-position: right 28mm center; background-size: 3.2mm auto;`
-    : "";
   const inputGroups = buildInputGroups(
     snapshot.inputs,
     orderedRuns.map((run) => run.track),
@@ -1028,7 +984,43 @@ export function renderReportHtml(
       })
       .join("");
 
-  return `<!doctype html>
+  const body = `<section class="overview"><h2>1 案件資料</h2><table class="summary-table"><tbody>${summaryMarkup}</tbody></table>${missingWorkflowBanner(snapshot)}<h2>2 本次輸入條件</h2>${inputOverview(visibleInputGroups, "2", snapshot)}<div class="result-section"><h2>3 本次設計結果</h2>${outputOverview(snapshot, includeReferenceCalculations)}</div></section>
+ <section class="${detailsClass}"><h2>4 ${calculationSectionTitle}</h2><p class="comparison-guide"><strong>本次計算任務｜${escapeHtml(task)}</strong><span>${calculationGuide}</span></p>${processMarkup()}</section>`;
+  return (documentKind: ReportDocumentKind, number: string) => {
+    const isFormal = documentKind === "FORMAL";
+    const reportNumber = isFormal ? number : REPORT_NUMBER_PLACEHOLDER;
+    const reportTitleBase = isFormal
+      ? "油脂截留器設計計算報告"
+      : "油脂截留器設計計算報告草稿";
+    const reportTitle = legacyIssued
+      ? `${reportTitleBase}（舊系統已簽發紀錄）`
+      : regeneratedHistory
+        ? `${reportTitleBase}（歷史版本重新產生）`
+        : reportTitleBase;
+    const coverDocumentMeta = isFormal
+      ? `<p>報告編號：${escapeHtml(reportNumber)}</p><p>版次：${escapeHtml(versionLabel)}</p>`
+      : `<p>文件狀態：草稿</p>`;
+    const provenanceMarkup = legacyIssued
+      ? `<div class="banner warning historical-provenance"><strong>舊系統已簽發紀錄，僅供查閱</strong><br>依歷史報告快照產生的預覽。<br>原簽發時間：${escapeHtml(options.legacyIssuedAt)}；原簽發者：${escapeHtml(snapshot.schemaVersion === "1.0" ? snapshot.actors.issuedBy : options.legacyIssuedBy)}（${escapeHtml(options.legacyIssuedBy)}）${snapshot.schemaVersion === "1.0" ? `<br>原快照限制說明：${escapeHtml(snapshot.limitation)}` : ""}</div>`
+      : regeneratedHistory
+        ? `<div class="banner warning historical-provenance"><strong>歷史版本重新產生</strong><br>本文件使用保存的歷史資料套用目前版型重新產生，不是當時的原始 PDF。</div>`
+        : "";
+    const reportNumberHeader = isFormal
+      ? `"報告編號：" ${cssString(reportNumber)}`
+      : '"報告草稿"';
+    const reportVersionHeader = isFormal
+      ? `"版次：" ${cssString(versionLabel)}`
+      : '""';
+    const screenFooterStatus = regeneratedHistory
+      ? '<span class="screen-footer-page">歷史版本重新產生</span>'
+      : isFormal
+        ? '<span class="screen-footer-page">正式報告</span>'
+        : "";
+    const footerLogo = jenfuLogoDataUri();
+    const footerLogoRule = footerLogo
+      ? `background-image: url("${footerLogo}"); background-repeat: no-repeat; background-position: right 28mm center; background-size: 3.2mm auto;`
+      : "";
+    return `<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><title>${escapeHtml(reportNumber)} - ${escapeHtml(reportTitle)}</title><link rel="stylesheet" href="/report-fonts/report-font.css" data-report-font>
 <style>
 @page cover { size: A4; margin: 12.7mm; @top-center { content: none; } @bottom-center { content: none; } @bottom-right { content: none; } }
@@ -1160,7 +1152,7 @@ thead th { background: #F2F2F2; color: #111; font-size: 8pt; font-weight: 700; t
 @media print { html, body { background: #fff; } .cover-page, .report-body { box-shadow: none; } .screen-report-header, .screen-report-footer { display: none; } }
 </style></head><body>
  <section class="cover-page"><div class="cover-brand">${logoMarkup("jenfu-logo cover-logo")}<div class="cover-company-cn">鉦富機械有限公司</div></div><h1 class="cover-title">${escapeHtml(reportTitle)}</h1><div class="cover-spacer"></div><div class="cover-meta"><div class="cover-meta-strip"></div><div class="cover-meta-body">${coverDocumentMeta}${regeneratedHistory ? "<p>資料來源：歷史版本重新產生</p>" : ""}</div></div></section>
- <main class="report-body">${provenanceMarkup}<section class="overview"><h2>1 案件資料</h2><table class="summary-table"><tbody>${summaryMarkup}</tbody></table>${missingWorkflowBanner(snapshot)}<h2>2 本次輸入條件</h2>${inputOverview(visibleInputGroups, "2", snapshot)}<div class="result-section"><h2>3 本次設計結果</h2>${outputOverview(snapshot, includeReferenceCalculations)}</div></section>
- <section class="${detailsClass}"><h2>4 ${calculationSectionTitle}</h2><p class="comparison-guide"><strong>本次計算任務｜${escapeHtml(task)}</strong><span>${calculationGuide}</span></p>${processMarkup()}</section><div class="screen-report-footer"><span></span>${screenFooterStatus}<span class="screen-footer-brand">${logoMarkup("screen-footer-logo")}鉦富機械有限公司</span></div></main>
+ <main class="report-body">${provenanceMarkup}${body}<div class="screen-report-footer"><span></span>${screenFooterStatus}<span class="screen-footer-brand">${logoMarkup("screen-footer-logo")}鉦富機械有限公司</span></div></main>
 </body></html>`;
+  };
 }

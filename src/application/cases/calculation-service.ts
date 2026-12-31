@@ -101,10 +101,7 @@ export async function calculateCase(payload: unknown, context?: CaseContext) {
           raw: result.raw as Record<string, string | null>,
           adopted: result.adopted as Record<string, string | null>,
           ruleSet: ruleSnapshot(track),
-          steps: result.steps.map((step) => ({
-            ...step,
-            result: String(step.result),
-          })),
+          steps: result.steps,
           warnings: result.warnings.map((warning) => ({
             code: warning.code,
             severity: warning.severity,
