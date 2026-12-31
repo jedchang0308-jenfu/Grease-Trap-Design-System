@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import {
   basisForTrack,
   calculationTrackOrder,
+  orderCalculations,
   modeDisplayFor,
   isAreaInputTask,
 } from "../rules/source-display";
@@ -10,7 +11,6 @@ import {
   buildDesignResults,
   formatNumber,
   formulaValues,
-  reportTracksForMode,
   type ReportInputGroup,
   type ReportOutputCell,
 } from "./presentation";
@@ -32,13 +32,15 @@ import {
   type SnapshotRun,
 } from "./types";
 
+const entities: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#039;",
+};
 function escapeHtml(value: unknown): string {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+  return String(value ?? "").replace(/[&<>"']/g, (char) => entities[char]);
 }
 
 function cssString(value: unknown): string {
@@ -252,12 +254,17 @@ function stepComparisonValue(step: SnapshotRun["steps"][number]): string {
   return flowComparisonValue(step.unit, step.result);
 }
 
+const caseRoles = new Set(["案件資料", "本案條件", "設備資料", "實測資料"]);
+const sourceRoles = new Set([
+  "工程選值",
+  "法規表值",
+  "算法依據參數",
+  "本案調整值",
+]);
 function roleBadge(role: string): string {
-  const className = ["案件資料", "本案條件", "設備資料", "實測資料"].includes(
-    role,
-  )
+  const className = caseRoles.has(role)
     ? "role-case"
-    : ["工程選值", "法規表值", "算法依據參數", "本案調整值"].includes(role)
+    : sourceRoles.has(role)
       ? "role-source"
       : "role-derived";
   return `<span class="role-badge ${className}">${escapeHtml(role)}</span>`;
@@ -304,9 +311,8 @@ function reportInputCell(
   missingValue = "尚未輸入",
 ): ComparisonInputCell | string {
   if (!group) return "尚未完成";
-  const acceptedLabels = Array.isArray(labels) ? labels : [labels];
-  const row = group.rows.find((candidate) =>
-    acceptedLabels.includes(candidate.label),
+  const row = group.rows.find(({ label }) =>
+    typeof labels === "string" ? labels === label : labels.includes(label),
   );
   return row
     ? {
@@ -611,33 +617,11 @@ function comparisonRows(
     const legacyTurnover = algorithmA?.rows.find(
       (row) => row.label === "回轉率",
     );
-    const legacyAreaParameters: ComparisonInputCell | string = algorithmA
-      ? {
-          lines: [
-            ...(legacyDensity
-              ? [
-                  {
-                    label: "人數密度",
-                    value: legacyDensity.value,
-                    unit: legacyDensity.unit,
-                  },
-                ]
-              : []),
-            ...(legacyTurnover
-              ? [
-                  {
-                    label: "回轉率",
-                    value: legacyTurnover.value,
-                    unit: legacyTurnover.unit,
-                  },
-                ]
-              : []),
-            ...(!legacyDensity && !legacyTurnover
-              ? [{ value: "本次快照未收錄參數值" }]
-              : []),
-          ],
-        }
-      : "尚未完成";
+    const lines: ComparisonInputLine[] = [];
+    if (legacyDensity) lines.push(legacyDensity);
+    if (legacyTurnover) lines.push(legacyTurnover);
+    if (!lines.length) lines.push({ value: "本次快照未收錄參數值" });
+    const legacyAreaParameters = algorithmA ? { lines } : "尚未完成";
     const nCell = formulaInputCell(runB, "n");
     const nValue = nCell?.lines[0];
     const n0Value = formulaInputCell(runB, "n0")?.lines[0];
@@ -872,18 +856,14 @@ function formulaValueTable(
   step: SnapshotRun["steps"][number],
   usesActualMinutes: boolean,
 ): string {
-  const values = formulaValues(step).map((value) =>
-    usesActualMinutes && value.symbol === "t"
-      ? { ...value, label: "每日廚房使用時間 t", role: "本案調整值" as const }
-      : value,
-  );
+  const values = formulaValues(step);
   if (!values.length)
     return `<p class="empty-note compact">本步驟沒有可列出的代入值。</p>`;
   return `<table class="formula-values"><thead><tr><th>符號</th><th>代表內容</th><th>數值</th><th>單位</th><th>資料角色</th></tr></thead><tbody>${values
-    .map(
-      (value) =>
-        `<tr><td class="symbol">${formulaMarkup(value.symbol)}</td><td>${escapeHtml(value.label)}</td><td class="number-cell">${escapeHtml(value.value)}</td><td>${escapeHtml(value.unit || "—")}</td><td>${roleBadge(value.role)}</td></tr>`,
-    )
+    .map(({ symbol, label, value, unit, role }) => {
+      const adjusted = usesActualMinutes && symbol === "t";
+      return `<tr><td class="symbol">${formulaMarkup(symbol)}</td><td>${escapeHtml(adjusted ? "每日廚房使用時間 t" : label)}</td><td class="number-cell">${escapeHtml(value)}</td><td>${escapeHtml(unit || "—")}</td><td>${roleBadge(adjusted ? "本案調整值" : role)}</td></tr>`;
+    })
     .join("")}</tbody></table>`;
 }
 
@@ -926,13 +906,11 @@ function algorithmProcess(
 function missingWorkflowBanner(snapshot: ReportSnapshotData): string {
   if (snapshot.case.mode !== "DUAL_COMPARISON" || snapshot.runs.length !== 1)
     return "";
-  const completed = snapshot.runs.map(
-    (run) => basisForTrack(run.track).shortLabel,
-  );
-  const missing = reportTracksForMode(snapshot.case.mode)
-    .filter((track) => !snapshot.runs.some((run) => run.track === track))
+  const completed = snapshot.runs[0].track;
+  const missing = calculationTrackOrder
+    .filter((track) => track !== completed)
     .map((track) => basisForTrack(track).shortLabel);
-  return `<div class="banner warning"><strong>本次只完成一份算法依據</strong><br>已完成：${escapeHtml(completed.join("、"))}。${missing.length ? `未完成：${escapeHtml(missing.join("、"))}；報告不會填入推測數字。` : ""}</div>`;
+  return `<div class="banner warning"><strong>本次只完成一份算法依據</strong><br>已完成：${escapeHtml(basisForTrack(completed).shortLabel)}。${missing.length ? `未完成：${escapeHtml(missing.join("、"))}；報告不會填入推測數字。` : ""}</div>`;
 }
 
 export function renderReportHtml(
@@ -950,14 +928,7 @@ export function renderReportHtml(
     options.includeReferenceCalculations ?? false;
   const regeneratedHistory = options.provenance === "REGENERATED_HISTORY";
   const legacyIssued = options.provenance === "LEGACY_ISSUED";
-  const orderedRuns = [
-    ...calculationTrackOrder.flatMap((track) =>
-      snapshot.runs.filter((run) => run.track === track),
-    ),
-    ...snapshot.runs.filter(
-      (run) => !calculationTrackOrder.some((track) => track === run.track),
-    ),
-  ];
+  const orderedRuns = orderCalculations(snapshot.runs);
   const hasReferenceCalculations =
     !includeReferenceCalculations &&
     orderedRuns.some((run) =>
@@ -1012,41 +983,50 @@ export function renderReportHtml(
     snapshot.inputs,
     orderedRuns.map((run) => run.track),
   );
-  const hiddenInputLabels = new Set(
-    referenceOnlyInputLabelsByTask[snapshot.case.taskCode] ?? [],
-  );
-  const visibleInputGroups = includeReferenceCalculations
-    ? inputGroups
-    : inputGroups.map((group) => ({
-        ...group,
-        rows: group.rows.filter((row) => !hiddenInputLabels.has(row.label)),
-      }));
+  const hiddenInputLabels =
+    referenceOnlyInputLabelsByTask[snapshot.case.taskCode];
+  const visibleInputGroups =
+    includeReferenceCalculations || !hiddenInputLabels
+      ? inputGroups
+      : inputGroups.map((group) => ({
+          ...group,
+          rows: group.rows.filter(
+            (row) => !hiddenInputLabels.includes(row.label),
+          ),
+        }));
   const mode = modeDisplayFor(snapshot.case.mode);
-  const summaryItems = [
-    { label: "案件", value: `${snapshot.case.caseNo} / ${versionLabel}` },
-    { label: "客戶", value: snapshot.case.customer },
-    { label: "設置地點", value: snapshot.case.location },
-    { label: "本次計算任務", value: task },
-    { label: "算法依據", value: mode.label },
-  ];
-  const summaryMarkup = summaryItems
-    .reduce<string[]>((rows, item, index) => {
-      if (index % 2 !== 0) return rows;
-      const next = summaryItems[index + 1];
-      rows.push(
-        next
-          ? `<tr><th scope="row">${escapeHtml(item.label)}</th><td>${escapeHtml(item.value)}</td><th scope="row">${escapeHtml(next.label)}</th><td>${escapeHtml(next.value)}</td></tr>`
-          : `<tr><th scope="row">${escapeHtml(item.label)}</th><td colspan="3">${escapeHtml(item.value)}</td></tr>`,
-      );
-      return rows;
-    }, [])
+  const summaryMarkup = [
+    [
+      "案件",
+      `${snapshot.case.caseNo} / ${versionLabel}`,
+      "客戶",
+      snapshot.case.customer,
+    ],
+    ["設置地點", snapshot.case.location, "本次計算任務", task],
+    ["算法依據", mode.label],
+  ]
+    .map(([label, value, next, other]) =>
+      next
+        ? `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(value)}</td><th scope="row">${escapeHtml(next)}</th><td>${escapeHtml(other)}</td></tr>`
+        : `<tr><th scope="row">${escapeHtml(label)}</th><td colspan="3">${escapeHtml(value)}</td></tr>`,
+    )
     .join("");
-  const groupForTrack = (track: string) =>
-    visibleInputGroups.find((group) => group.track === track);
   const detailsClass = "page-break";
-  const methodChapterNumbers = new Map<string, string>(
-    inputGroups.map((group, index) => [group.track, `4.${index + 1}`]),
-  );
+  const processMarkup = () =>
+    orderedRuns
+      .map((run, index) => {
+        const position = visibleInputGroups.findIndex(
+          (group) => group.track === run.track,
+        );
+        return algorithmProcess(
+          run,
+          visibleInputGroups[position],
+          `4.${(position < 0 ? index : position) + 1}`,
+          snapshot.case.taskCode,
+          includeReferenceCalculations,
+        );
+      })
+      .join("");
 
   return `<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><title>${escapeHtml(reportNumber)} - ${escapeHtml(reportTitle)}</title><link rel="stylesheet" href="/report-fonts/report-font.css" data-report-font>
@@ -1181,6 +1161,6 @@ thead th { background: #F2F2F2; color: #111; font-size: 8pt; font-weight: 700; t
 </style></head><body>
  <section class="cover-page"><div class="cover-brand">${logoMarkup("jenfu-logo cover-logo")}<div class="cover-company-cn">鉦富機械有限公司</div></div><h1 class="cover-title">${escapeHtml(reportTitle)}</h1><div class="cover-spacer"></div><div class="cover-meta"><div class="cover-meta-strip"></div><div class="cover-meta-body">${coverDocumentMeta}${regeneratedHistory ? "<p>資料來源：歷史版本重新產生</p>" : ""}</div></div></section>
  <main class="report-body">${provenanceMarkup}<section class="overview"><h2>1 案件資料</h2><table class="summary-table"><tbody>${summaryMarkup}</tbody></table>${missingWorkflowBanner(snapshot)}<h2>2 本次輸入條件</h2>${inputOverview(visibleInputGroups, "2", snapshot)}<div class="result-section"><h2>3 本次設計結果</h2>${outputOverview(snapshot, includeReferenceCalculations)}</div></section>
- <section class="${detailsClass}"><h2>4 ${calculationSectionTitle}</h2><p class="comparison-guide"><strong>本次計算任務｜${escapeHtml(task)}</strong><span>${calculationGuide}</span></p>${orderedRuns.map((run, index) => algorithmProcess(run, groupForTrack(run.track), methodChapterNumbers.get(run.track) ?? `4.${index + 1}`, snapshot.case.taskCode, includeReferenceCalculations)).join("")}</section><div class="screen-report-footer"><span></span>${screenFooterStatus}<span class="screen-footer-brand">${logoMarkup("screen-footer-logo")}鉦富機械有限公司</span></div></main>
+ <section class="${detailsClass}"><h2>4 ${calculationSectionTitle}</h2><p class="comparison-guide"><strong>本次計算任務｜${escapeHtml(task)}</strong><span>${calculationGuide}</span></p>${processMarkup()}</section><div class="screen-report-footer"><span></span>${screenFooterStatus}<span class="screen-footer-brand">${logoMarkup("screen-footer-logo")}鉦富機械有限公司</span></div></main>
 </body></html>`;
 }

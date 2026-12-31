@@ -6,7 +6,7 @@ import { platformRequest } from "@/infrastructure/data/platform-api";
 import { AppProblem } from "@/application/problem";
 import { getLatestCase, mutateCase } from "@/application/cases/repository";
 import { renderReportHtml } from "@/domain/report/html";
-import { calculationTrackOrder } from "@/domain/rules/source-display";
+import { orderCalculations } from "@/domain/rules/source-display";
 import {
   REPORT_NUMBER_PLACEHOLDER,
   type ReportSnapshotData,
@@ -217,14 +217,7 @@ function buildSnapshot(
       retryable: false,
     });
   }
-  const orderedCalculations = [
-    ...calculationTrackOrder.flatMap((track) =>
-      item.calculations.filter((run) => run.track === track),
-    ),
-    ...item.calculations.filter(
-      (run) => !calculationTrackOrder.some((track) => track === run.track),
-    ),
-  ];
+  const orderedCalculations = orderCalculations(item.calculations);
   const runs: SnapshotRun[] = orderedCalculations.map((run) => ({
     id: run.id,
     track: run.track,
