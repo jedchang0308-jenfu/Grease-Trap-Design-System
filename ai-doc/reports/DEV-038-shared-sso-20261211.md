@@ -233,7 +233,7 @@ node_modules/.bin/vitest.cmd run tests/integration/platform-session.pg.test.ts -
 
 既有隔離真案件 PASS 保留：隔離 PG 的已保存案件 cb2b7739-9938-4fc9-bf61-823776d3fc1c 已實際通過 Portal「其他」原始點擊、session／清單／同案明細 200、合法書籤登入回同案及 1／1／0。相容修正的真 PostgreSQL／原生表單回歸也通過單一 session 登出、另一 session 保持、保存案件書籤回返。這些隔離證據不移作正式保存案件 PASS。既有七日正式自然樣本零筆仍只指原記錄窗口，不外推成本輪人工驗收也沒有請求。
 
-唯一封存索引為 **output/dev038-native-logout-20261212/index.json**，位於保留的原專案 **C:/VIBE CODING/Grease-Trap-Design-System/output/dev038-native-logout-20261212/index.json**。索引 SHA-256：**2df1ab9d6a0ed2c4c369ecfdab09c613fa72dac703cac041cb7f43e148dca124**。其 16 份發布、正式首敗／request metadata、byte／layer 相容與隔離 red／green 檔案均已重新核對 leaf 雜湊；原收據不改寫。
+唯一封存索引為 **output/dev038-native-logout-20261212/index.json**，沿用原受控封存，用下列雜湊識別。索引 SHA-256：**2df1ab9d6a0ed2c4c369ecfdab09c613fa72dac703cac041cb7f43e148dca124**。其 16 份發布、正式首敗／request metadata、byte／layer 相容與隔離 red／green 檔案均已重新核對 leaf 雜湊；原收據不改寫。
 
 專用 14870 與 58386 已確認釋放，隔離資料保留；未由本案停止共用 65080。以下為 12/11 的隔離封存與逐輪歷史，不代表程序現在仍在執行，也不把隔離真案件與正式 /cases/new 混用。
 
@@ -257,7 +257,7 @@ node_modules/.bin/vitest.cmd run tests/integration/platform-session.pg.test.ts -
 
 2026-12-11 現役 Cloud Run 為 grease-trap-prod-00002-5v6，流量 100%，映像摘要為 sha256:076dbbd9c247ff5e9d0ed2147e82f9a42c1f461b17e9440895aebf6323c13ca7。既有發布紀錄綁定來源 e3ea4fd5ed84f9a6d15ecf49be4f123ce04228b0。本次從該 Git 來源解出隔離 App，沿原 migration 001、002 建置並驗證。
 
-工作樹為 C:/Users/user/.codex/worktrees/60ca/Grease-Trap-Design-System，分支 codex/dev038-shared-target-sso，基底 a0b37044ee32d2ee41160e4c88cdbc4fce16f1d9。GitHub 分支與 ruleset API 對 codex/firebase-refactor 回傳 protected=false、規則空陣列。
+當時分支 codex/dev038-shared-target-sso，基底 a0b37044ee32d2ee41160e4c88cdbc4fce16f1d9。GitHub 分支與 ruleset API 對 codex/firebase-refactor 回傳 protected=false、規則空陣列。
 
 現役來源的既有 HTTP 案例通過 callback 綁定、共享案件、撤權與另一 session 保留兩項。補充無視窗瀏覽器案例沿同一筆隔離案件，取得 session／案件清單／明細 200，書籤登入回原案件成功，失效 alice 未取得新 App session，session／清單／明細均 401。建立 session 量得資格讀取 1 次、Principal 狀態讀取 1 次。後續讀取有 40 次 App 本地 SQL，未觀察到上游 SQL／HTTP。
 
@@ -285,7 +285,7 @@ App 固定 http://127.0.0.1:14870，client 為 grease-trap，callback 為 http:/
 
 主控重連確認同一 PG 65080 仍可連後，油脂現役來源程序已恢復為 PID 32036／14870。匿名 session 401 讀回通過，trace 為 tmp/paired-trace-32036.jsonl。原案件與已通過的行為證據沿用。
 
-12/04 既有隔離案件 a59d2e70-f899-4d9e-b940-ea7d3eaf4f21 的收據在 C:/Users/user/.codex/worktrees/1857/Grease-Trap-Design-System/output/local-data/dev021-combination/observer-created-case-1796362559439-19064.json，須搭配原資料庫。中央整合庫若保留該資料，可直接引用。
+12/04 既有隔離案件 a59d2e70-f899-4d9e-b940-ea7d3eaf4f21 的舊收據與原資料庫綁定。僅在確認中央整合庫仍保留同筆資料及可核對的收據時沿用，否則重新建立隔離測試案例。
 
 匿名 preflight 已通過 session／cases 401、start 303、精確 client／callback／S256，服務退出成功。啟動後 stdout 回傳 PID、origin 與 trace 路徑，不輸出 token、cookie 或 code。IPC 傳 stop 可正常關閉 App 與 pool。
 
