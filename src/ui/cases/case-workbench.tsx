@@ -800,20 +800,18 @@ function isReportReady(item: CaseDetail) {
   );
 }
 
-function DiningOptions() {
-  return (
-    <>
-      <option value="" disabled>
-        請選擇餐飲種類
+const diningOptions = (
+  <>
+    <option value="" disabled>
+      請選擇餐飲種類
+    </option>
+    {diningTypes.map((value) => (
+      <option value={value} key={value}>
+        {diningLabels[value]}
       </option>
-      {diningTypes.map((value) => (
-        <option value={value} key={value}>
-          {diningLabels[value]}
-        </option>
-      ))}
-    </>
-  );
-}
+    ))}
+  </>
+);
 
 function updateCurrentField(
   taskCode: string,
@@ -846,7 +844,6 @@ function CurrentFields({
     setValues((previous) => updateCurrentField(taskCode, previous, key, value));
   const reverse = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
   const area = isAreaInputTask(taskCode);
-  const waterFactors = getCurrentWaterFactors(taskCode, values.diningType);
   return (
     <InputMatrix>
       <SelectField
@@ -860,14 +857,14 @@ function CurrentFields({
           <>
             <CurrentWaterReference
               diningType={values.diningType}
-              activeFactors={waterFactors}
+              taskCode={taskCode}
             />
             <CurrentSafetyFactorReference diningType={values.diningType} />
           </>
         }
         required
       >
-        <DiningOptions />
+        {diningOptions}
       </SelectField>
       {!area && !reverse ? (
         <NumberField
@@ -1094,7 +1091,7 @@ function CurrentUseTimeSourceTable({
 }
 
 function isDiningType(value: string): value is DiningType {
-  return diningTypes.some((option) => option === value);
+  return Object.hasOwn(diningLabels, value);
 }
 
 function CurrentUseTimeReference({
@@ -1128,32 +1125,6 @@ function CurrentUseTimeReference({
   );
 }
 
-function getCurrentWaterFactors(
-  taskCode: string,
-  diningType: string,
-): Array<{ label: string; value: string | undefined; unit?: string }> {
-  const selectedDiningType = isDiningType(diningType) ? diningType : null;
-  const dinerFactors = selectedDiningType
-    ? currentDinerFactors[selectedDiningType]
-    : null;
-  const areaFactors = selectedDiningType
-    ? currentAreaFactors[selectedDiningType]
-    : null;
-  const areaTask = isAreaInputTask(taskCode);
-  const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
-
-  if (areaTask) {
-    return [{ label: "Wm", value: areaFactors?.Wm, unit: "L/(m²·日)" }];
-  }
-  if (reverseTask) {
-    return [
-      { label: "Wm′", value: dinerFactors?.WmPrime, unit: "L/人" },
-      { label: "Wm", value: areaFactors?.Wm, unit: "L/(m²·日)" },
-    ];
-  }
-  return [{ label: "Wm′", value: dinerFactors?.WmPrime, unit: "L/人" }];
-}
-
 function getCurrentUseTimeMethods(taskCode: string) {
   const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
   return {
@@ -1165,7 +1136,11 @@ function getCurrentUseTimeMethods(taskCode: string) {
   };
 }
 
-function buildCurrentUseTimeReference(taskCode: string, diningType: string) {
+function buildCurrentUseTimeReference(
+  taskCode: string,
+  diningType: string,
+  separator = "：",
+) {
   if (!isDiningType(diningType)) return null;
   const { usesDinerMethod, usesAreaMethod } =
     getCurrentUseTimeMethods(taskCode);
@@ -1173,14 +1148,16 @@ function buildCurrentUseTimeReference(taskCode: string, diningType: string) {
   const lines: string[] = [];
 
   if (usesDinerMethod) {
-    lines.push(`人數法 A-37：t=${currentDinerFactors[diningType].t} min/日`);
+    lines.push(
+      `人數法 A-37${separator}t=${currentDinerFactors[diningType].t} min/日`,
+    );
   }
 
   if (usesAreaMethod) {
     const areaUseMinutes = currentAreaFactors[diningType]?.t;
     lines.push(
       areaUseMinutes
-        ? `面積法 A-34～A-36：t=${areaUseMinutes} min/日`
+        ? `面積法 A-34～A-36${separator}t=${areaUseMinutes} min/日`
         : "面積法 A-34～A-36：此餐飲種類無來源表 t 值",
     );
   }
@@ -1261,7 +1238,11 @@ function buildCurrentUseTimeOverrideEffect(
   diningType: string,
   actualUseMinutes: string,
 ) {
-  const reference = buildCurrentUseTimeReference(taskCode, diningType);
+  const reference = buildCurrentUseTimeReference(
+    taskCode,
+    diningType,
+    " 來源表 ",
+  );
   if (!reference) {
     return {
       heading: "尚未判定",
@@ -1272,12 +1253,9 @@ function buildCurrentUseTimeOverrideEffect(
   }
 
   const overrideValue = actualUseMinutes.trim();
-  const targetText = reference.lines
-    .map((line) => line.replace(/^(.+?)：t=(.+)$/, "$1 來源表 t=$2"))
-    .join("；");
-
-  if (!isCurrentUseTimeOverride(taskCode, diningType, overrideValue)) {
-    const tableDefault = getCurrentUseTimeTableDefault(taskCode, diningType);
+  const targetText = reference.lines.join("；");
+  const tableDefault = getCurrentUseTimeTableDefault(taskCode, diningType);
+  if (!overrideValue || overrideValue === tableDefault) {
     return {
       heading:
         tableDefault && overrideValue
@@ -1301,6 +1279,45 @@ function buildCurrentUseTimeOverrideEffect(
     tone: "active",
   };
 }
+
+const comparisonHelp = {
+  diningType: withComparisonNote(
+    fieldHelp.diningType,
+    "算法 A 使用 A／B／C 安全係數類別；與本欄餐飲種類定義不同，不會互相帶入。",
+  ),
+  legacyPeople: replaceComparisonNote(
+    fieldHelp.legacyPeople,
+    "算法 A 為人/餐的單一餐期人數；算法 B 為人/日 的每日總人數，統計範圍不同，兩欄分開輸入。",
+  ),
+  currentPeople: replaceComparisonNote(
+    fieldHelp.currentPeople,
+    "算法 B 為人/日 的每日總人數；算法 A 為人/餐的單一餐期人數。勿填同時在店人數，兩欄分開輸入。",
+  ),
+  legacyQ: withComparisonNote(
+    fieldHelp.legacyQ,
+    "算法 B 的 Wm／Wm′ 定義與單位不同；兩側依各自來源輸入，數值不直接等同，也不會互相帶入。",
+  ),
+  currentWaterFactors: withComparisonNote(
+    fieldHelp.currentWaterFactors,
+    "算法 A 的 q 定義與單位不同；兩側依各自來源輸入，數值不直接等同，也不會互相帶入。",
+  ),
+  legacyDensity: withComparisonNote(
+    fieldHelp.legacyDensity,
+    "本算法的密度由使用者輸入；算法 B 面積法依其來源表，不會由此欄帶入。",
+  ),
+  legacyTurnover: withComparisonNote(
+    fieldHelp.legacyTurnover,
+    "本算法的回轉率由使用者輸入；算法 B 面積法依其來源表，不會由此欄帶入。",
+  ),
+  legacyK: withComparisonNote(
+    fieldHelp.legacyK,
+    "算法 A 可編輯選定的安全係數 k；算法 B 依餐飲種類查表帶入。兩側來源不同，不會互相帶入。",
+  ),
+  currentSafetyFactors: withComparisonNote(
+    fieldHelp.currentSafetyFactors,
+    "算法 B 依餐飲種類查表帶入；算法 A 可編輯選定的安全係數 k。兩側來源不同，不會互相帶入。",
+  ),
+};
 
 interface DualComparisonFieldsProps {
   taskCode: string;
@@ -1335,7 +1352,19 @@ function DualComparisonFields({
     : null;
   const dinerFactors = diningType ? currentDinerFactors[diningType] : null;
   const areaFactors = diningType ? currentAreaFactors[diningType] : null;
-  const waterFactors = getCurrentWaterFactors(taskCode, current.diningType);
+  const waterFactors = [];
+  if (!areaTask)
+    waterFactors.push({
+      label: "Wm′",
+      value: dinerFactors?.WmPrime,
+      unit: "L/人",
+    });
+  if (areaTask || reverseTask)
+    waterFactors.push({
+      label: "Wm",
+      value: areaFactors?.Wm,
+      unit: "L/(m²·日)",
+    });
   const kFactors = reverseTask
     ? [
         {
@@ -1371,18 +1400,6 @@ function DualComparisonFields({
       return undefined;
     }
   }, [areaTask, diningType, diningArea, kitchenArea]);
-  const areaConversionParameters = [
-    {
-      label: "n（餐位利用率）",
-      value: diningType ? currentSeatUtilization[diningType] : undefined,
-      unit: calculationDisplayUnits.seatUtilization,
-    },
-    {
-      label: "n₀（補正餐位利用率）",
-      value: reverseTask ? "依候選面積查 A-36 表" : currentN0,
-      unit: calculationDisplayUnits.seatUtilization,
-    },
-  ];
   const diningAreaSyncNote = diningAreaSyncEnabled
     ? "已勾選同步：修改任一側的用餐區面積，另一側會同步更新。"
     : "未勾選同步：算法 A、B 分開保存。重新勾選時以最後修改的一側同步；進入本頁後尚未修改時，以算法 A 的值同步至算法 B。";
@@ -1457,13 +1474,10 @@ function DualComparisonFields({
                       label="算法 B 餐飲種類"
                       value={current.diningType}
                       onChange={(value) => setCurrentField("diningType", value)}
-                      help={withComparisonNote(
-                        fieldHelp.diningType,
-                        "算法 A 使用 A／B／C 安全係數類別；與本欄餐飲種類定義不同，不會互相帶入。",
-                      )}
+                      help={comparisonHelp.diningType}
                       required
                     >
-                      <DiningOptions />
+                      {diningOptions}
                     </ComparisonSelectInput>
                   }
                 />
@@ -1478,10 +1492,7 @@ function DualComparisonFields({
                         unit="人/餐"
                         value={legacy.people}
                         onChange={(value) => setLegacyField("people", value)}
-                        help={replaceComparisonNote(
-                          fieldHelp.legacyPeople,
-                          "算法 A 為人/餐的單一餐期人數；算法 B 為人/日 的每日總人數，統計範圍不同，兩欄分開輸入。",
-                        )}
+                        help={comparisonHelp.legacyPeople}
                         required
                       />
                     }
@@ -1492,10 +1503,7 @@ function DualComparisonFields({
                         unit="人/日"
                         value={current.people}
                         onChange={(value) => setCurrentField("people", value)}
-                        help={replaceComparisonNote(
-                          fieldHelp.currentPeople,
-                          "算法 B 為人/日 的每日總人數；算法 A 為人/餐的單一餐期人數。勿填同時在店人數，兩欄分開輸入。",
-                        )}
+                        help={comparisonHelp.currentPeople}
                         required
                       />
                     }
@@ -1643,10 +1651,7 @@ function DualComparisonFields({
                       onChange={(value) =>
                         setLegacyField("qLitersPerPersonMeal", value)
                       }
-                      help={withComparisonNote(
-                        fieldHelp.legacyQ,
-                        "算法 B 的 Wm／Wm′ 定義與單位不同；兩側依各自來源輸入，數值不直接等同，也不會互相帶入。",
-                      )}
+                      help={comparisonHelp.legacyQ}
                       reference={<LegacyWaterReference />}
                       required
                     />
@@ -1656,14 +1661,11 @@ function DualComparisonFields({
                       factors={waterFactors}
                       fallback={factorFallback}
                       label="算法 B 用水量參數"
-                      help={withComparisonNote(
-                        fieldHelp.currentWaterFactors,
-                        "算法 A 的 q 定義與單位不同；兩側依各自來源輸入，數值不直接等同，也不會互相帶入。",
-                      )}
+                      help={comparisonHelp.currentWaterFactors}
                       reference={
                         <CurrentWaterReference
                           diningType={current.diningType}
-                          activeFactors={waterFactors}
+                          taskCode={taskCode}
                         />
                       }
                     />
@@ -1723,10 +1725,7 @@ function DualComparisonFields({
                             onChange={(value) =>
                               setLegacyField("dinerDensity", value)
                             }
-                            help={withComparisonNote(
-                              fieldHelp.legacyDensity,
-                              "本算法的密度由使用者輸入；算法 B 面積法依其來源表，不會由此欄帶入。",
-                            )}
+                            help={comparisonHelp.legacyDensity}
                             reference={<LegacyWaterReference />}
                             required
                           />
@@ -1744,10 +1743,7 @@ function DualComparisonFields({
                             onChange={(value) =>
                               setLegacyField("turnover", value)
                             }
-                            help={withComparisonNote(
-                              fieldHelp.legacyTurnover,
-                              "本算法的回轉率由使用者輸入；算法 B 面積法依其來源表，不會由此欄帶入。",
-                            )}
+                            help={comparisonHelp.legacyTurnover}
                             reference={<LegacyWaterReference />}
                             required
                           />
@@ -1756,7 +1752,22 @@ function DualComparisonFields({
                     }
                     current={
                       <ComparisonFactorList
-                        factors={areaConversionParameters}
+                        factors={[
+                          {
+                            label: "n（餐位利用率）",
+                            value: diningType
+                              ? currentSeatUtilization[diningType]
+                              : undefined,
+                            unit: calculationDisplayUnits.seatUtilization,
+                          },
+                          {
+                            label: "n₀（補正餐位利用率）",
+                            value: reverseTask
+                              ? "依候選面積查 A-36 表"
+                              : currentN0,
+                            unit: calculationDisplayUnits.seatUtilization,
+                          },
+                        ]}
                         fallback={factorFallback}
                         label="算法 B 面積換算參數"
                         help={{
@@ -1780,10 +1791,7 @@ function DualComparisonFields({
                       onChange={(value) =>
                         setLegacyField("safetyFactor", value)
                       }
-                      help={withComparisonNote(
-                        fieldHelp.legacyK,
-                        "算法 A 可編輯選定的安全係數 k；算法 B 依餐飲種類查表帶入。兩側來源不同，不會互相帶入。",
-                      )}
+                      help={comparisonHelp.legacyK}
                       reference={
                         <LegacySafetyFactorReference
                           safetyClass={legacy.safetyClass}
@@ -1797,10 +1805,7 @@ function DualComparisonFields({
                       factors={kFactors}
                       fallback={factorFallback}
                       label="算法 B 平均流量係數 k"
-                      help={withComparisonNote(
-                        fieldHelp.currentSafetyFactors,
-                        "算法 B 依餐飲種類查表帶入；算法 A 可編輯選定的安全係數 k。兩側來源不同，不會互相帶入。",
-                      )}
+                      help={comparisonHelp.currentSafetyFactors}
                       reference={
                         <CurrentSafetyFactorReference
                           diningType={current.diningType}
@@ -2772,19 +2777,14 @@ function LegacyWaterReference() {
 
 function CurrentWaterReference({
   diningType,
-  activeFactors,
+  taskCode,
 }: {
   diningType: string;
-  activeFactors: Array<{
-    label: string;
-    value: string | undefined;
-    unit?: string;
-  }>;
+  taskCode: string;
 }) {
-  const usesDinerMethod = activeFactors.some(
-    (factor) => factor.label === "Wm′",
-  );
-  const usesAreaMethod = activeFactors.some((factor) => factor.label === "Wm");
+  const usesDinerMethod = !isAreaInputTask(taskCode);
+  const usesAreaMethod =
+    !usesDinerMethod || taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
 
   return (
     <LookupReferenceSection title="算法 B 用水量參考表">
@@ -2919,41 +2919,29 @@ function CurrentSafetyFactorReference({ diningType }: { diningType: string }) {
   );
 }
 
-function withOptional(
-  input: Record<string, string>,
-  key: string,
-  value: string | undefined,
-) {
-  return value?.trim() ? { ...input, [key]: value } : input;
-}
-
 function buildCurrentInput(taskCode: string, values: Record<string, string>) {
-  const actualUseMinutes = isCurrentUseTimeOverride(
-    taskCode,
-    values.diningType,
-    values.actualUseMinutes,
+  const base: Record<string, string> = {
+    diningType: values.diningType,
+    greaseCleaningDays: values.greaseCleaningDays,
+    sedimentCleaningDays: values.sedimentCleaningDays,
+    selectionSourceType: "內政部給排水規範（附錄 5）",
+  };
+  if (
+    isCurrentUseTimeOverride(
+      taskCode,
+      values.diningType,
+      values.actualUseMinutes,
+    )
   )
-    ? values.actualUseMinutes
-    : undefined;
-  const base = withOptional(
-    {
-      diningType: values.diningType,
-      greaseCleaningDays: values.greaseCleaningDays,
-      sedimentCleaningDays: values.sedimentCleaningDays,
-      selectionSourceType: "內政部給排水規範（附錄 5）",
-    },
-    "actualUseMinutes",
-    actualUseMinutes,
-  );
-  const baseWithSelectionNotes = withOptional(
-    withOptional(base, "selectionBasis", values.selectionBasis),
-    "selectionEvidence",
-    values.selectionEvidence,
-  );
+    base.actualUseMinutes = values.actualUseMinutes;
+  if (values.selectionBasis?.trim())
+    base.selectionBasis = values.selectionBasis;
+  if (values.selectionEvidence?.trim())
+    base.selectionEvidence = values.selectionEvidence;
   if (taskCode === "T05_DESIGN_TO_DINERS_AND_AREA")
     return {
       kind: "REVERSE",
-      ...baseWithSelectionNotes,
+      ...base,
       qCapacityLpm: values.qCapacityLpm,
       gCapacityKg: values.gCapacityKg,
       evidenceSource: values.evidenceSource,
@@ -2961,19 +2949,19 @@ function buildCurrentInput(taskCode: string, values: Record<string, string>) {
   if (isAreaInputTask(taskCode))
     return {
       kind: "AREA",
-      ...baseWithSelectionNotes,
+      ...base,
       kitchenArea: values.kitchenArea,
       diningArea: values.diningArea,
     };
-  return { kind: "DINERS", ...baseWithSelectionNotes, people: values.people };
+  return { kind: "DINERS", ...base, people: values.people };
 }
 
 function buildSelectionReason(values: Record<string, string>) {
-  const parts = [
-    values.selectionSourceType ? `來源：${values.selectionSourceType}` : "",
-    values.selectionBasis ? `原因：${values.selectionBasis}` : "",
-    values.selectionEvidence ? `證據：${values.selectionEvidence}` : "",
-  ].filter(Boolean);
+  const parts = [];
+  if (values.selectionSourceType)
+    parts.push(`來源：${values.selectionSourceType}`);
+  if (values.selectionBasis) parts.push(`原因：${values.selectionBasis}`);
+  if (values.selectionEvidence) parts.push(`證據：${values.selectionEvidence}`);
   return parts.join("；") || values.selectionReason;
 }
 
@@ -3051,9 +3039,10 @@ function buildLegacyInput(
 }
 
 function stringValues(input: Record<string, unknown>) {
-  return Object.fromEntries(
-    Object.entries(input)
-      .filter(([, value]) => typeof value !== "object" && value !== undefined)
-      .map(([key, value]) => [key, String(value)]),
-  );
+  const entries: [string, string][] = [];
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value !== "object" && value !== undefined)
+      entries.push([key, String(value)]);
+  }
+  return Object.fromEntries(entries);
 }
