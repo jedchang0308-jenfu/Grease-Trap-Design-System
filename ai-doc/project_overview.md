@@ -1,5 +1,7 @@
 # 專案總覽｜油脂截留器雙軌計算與報告系統
 
+> 本頁記錄既有 Firebase 站。Platform 版的身分與案件邊界從[平台接入](specs/SPEC-004-jenfu-platform-onboarding.md)查閱，兩版分開保存。
+
 文件狀態：`Static Spark Production Deployed`
 
 版本：`4.7`

@@ -8,7 +8,7 @@
 
 ## DEV-038 · 新版案件入口與登入後讀取（2026-12-13）
 
-**P1 · DEV-038**　來源 ID [`JENFU/DEV-015#six-app-health`](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
+**P1 · DEV-038**　來源 ID [`JENFU/DEV-015#six-app-health`](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/31a9ad16a29fcc8e37a44bcad21a692756e736f8/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/31a9ad16a29fcc8e37a44bcad21a692756e736f8/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/31a9ad16a29fcc8e37a44bcad21a692756e736f8/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
 
 **接手基線。** [DEV-038 交接紀錄](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/blob/codex/firebase-refactor/ai-doc/reports/DEV-038-shared-sso-20261211.md#production-logout-20261212)記載正式登出修正 [#12](https://github.com/jedchang0308-jenfu/Grease-Trap-Design-System/pull/12) 與已驗範圍。12/11 隔離 Portal 點入單筆 2,023 ms，發碼、換碼、全清單為 1／1／0。12/12 正式驗到登出、空清單及 `/cases/new` 書籤返回。該路徑是建立頁，已保存案件讀回僅有隔離證據。此次只處理新版。
 
@@ -44,7 +44,7 @@
 
 ## DEV-038 · Platform 單一目標 SSO 的油脂截留器驗收（2026-12-11）
 
-受測入口為 Portal「其他 → 油脂截留器計算系統」，application ID `grease-trap`，資料庫 app key `grease_trap`。12/04 17:20 至 12/11 17:20（台北）查到本正式 Cloud Run 服務請求 0 筆，尚無該窗口的登入速度基線。先用現有隔離資格與合成案件驗證，沿用原接入任務已驗證的操作權限。[Platform DEV-015 共用實作與 SQL 判準](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#shared-target-sso)
+受測入口為 Portal「其他 → 油脂截留器計算系統」，application ID `grease-trap`，資料庫 app key `grease_trap`。12/04 17:20 至 12/11 17:20（台北）查到本正式 Cloud Run 服務請求 0 筆，尚無該窗口的登入速度基線。先用現有隔離資格與合成案件驗證，沿用原接入任務已驗證的操作權限。[Platform DEV-015 共用實作與 SQL 判準](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/31a9ad16a29fcc8e37a44bcad21a692756e736f8/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#shared-target-sso)
 
 - **成功路徑。** 從 Portal 正常點入，經 `/api/auth/jenfu-sso/start` 和 callback。資格有效且同版時，「案件」頁 `/cases` 可操作，`/api/auth/session` 回 200，以同一 session 讀 `/api/cases` 並開啟本人有權的案件；另一人無權的案件不可讀。另由合法案件深連結登入，確認返回原案件。[應用入口與 session](../../server/app.ts)
 - **授權變動。** 每案重新發碼，再分別撤回、停用、跨過任用有效期限或變更該人的油脂 App 授權版本；舊 code 的換碼均拒絕，瀏覽器沒有新案件 session。原先無資格時入口不可啟動且發碼拒絕。只改另一 App 的獨立任用，油脂原 code 仍可換碼並讀回案件。沿原 OrgMaster writer 與隔離 fixture 執行。
