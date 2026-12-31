@@ -90,10 +90,7 @@ export function toProblem(
   if (error instanceof FirebaseError) {
     return (
       firebaseProblems[error.code] ?? {
-        code: error.code
-          .toUpperCase()
-          .replaceAll("/", "_")
-          .replaceAll("-", "_"),
+        code: error.code.toUpperCase().replace(/[/-]/g, "_"),
         title: "Firebase 操作未完成",
         userMessage: fallbackMessage,
         retryable: true,

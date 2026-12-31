@@ -24,11 +24,13 @@ export function calculateMissingRevisionNos(
   revisions: CaseRecord[],
 ) {
   if (current.revision_no <= 1) return [];
-  const present = new Set(revisions.map((record) => record.revision_no));
-  return Array.from(
-    { length: current.revision_no - 1 },
-    (_, index) => index + 1,
-  ).filter((revisionNo) => !present.has(revisionNo));
+  const present = new Set<number>();
+  for (const record of revisions) present.add(record.revision_no);
+  const missing: number[] = [];
+  for (let no = 1; no <= current.revision_no - 1; no++) {
+    if (!present.has(no)) missing.push(no);
+  }
+  return missing;
 }
 
 export async function listCaseHistory(

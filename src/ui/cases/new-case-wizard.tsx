@@ -37,6 +37,8 @@ const modes = [
   ["DUAL_COMPARISON", calculationModeDisplay.DUAL_COMPARISON.label],
 ] as const;
 
+const volumeModes = [modes[0]];
+
 export interface NewCaseDraft {
   step: number;
   taskCode: (typeof tasks)[number][0];
@@ -85,9 +87,7 @@ export function NewCaseWizard() {
     };
   }, [recovery, restored, step, taskCode, mode, metadata, submitting, problem]);
   const availableModes =
-    taskCode === "T06_EFFECTIVE_VOLUME_TO_FLOW"
-      ? modes.filter(([value]) => value === "LEGACY_QV")
-      : modes;
+    taskCode === "T06_EFFECTIVE_VOLUME_TO_FLOW" ? volumeModes : modes;
 
   useEffect(() => {
     const timeout = window.setTimeout(() => setHydrated(true), 0);

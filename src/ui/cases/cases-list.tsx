@@ -109,7 +109,7 @@ export function CasesList() {
   }, [load]);
 
   const visible =
-    platform && (search || mode || status)
+    platform && !loading && !problem && (search || mode || status)
       ? filterCases(items, { search, mode, status })
       : items;
 
