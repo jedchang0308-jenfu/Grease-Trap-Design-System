@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { toProblem } from "@/application/problem";
-import { presentRuleSets } from "@/domain/rules/catalog";
-import { basisForTrack } from "@/domain/rules/source-display";
+import { ruleCatalog } from "@/domain/rules/catalog";
+import {
+  basisForTrack,
+  calculationTrackOrder,
+} from "@/domain/rules/source-display";
 import { RuntimeError, type UiProblem } from "@/ui/components/runtime-error";
 
 interface ReferenceDocument {
@@ -48,8 +51,9 @@ export function RulesList() {
     setProblem(null);
     try {
       setItems([
-        ...presentRuleSets().map((item) => {
-          const basis = basisForTrack(item.methodFamily);
+        ...calculationTrackOrder.map((track) => {
+          const item = ruleCatalog[track];
+          const basis = basisForTrack(track);
           return {
             id: item.id,
             documentName: basis.documentName,

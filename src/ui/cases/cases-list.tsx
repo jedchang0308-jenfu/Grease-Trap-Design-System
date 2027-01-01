@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   platformRequest,
   refreshListEvent,
@@ -108,10 +108,13 @@ export function CasesList() {
     };
   }, [load]);
 
-  const visible =
-    platform && (search || mode || status)
-      ? filterCases(items, { search, mode, status })
-      : items;
+  const visible = useMemo(
+    () =>
+      platform && !loading && !problem && (search || mode || status)
+        ? filterCases(items, { search, mode, status })
+        : items,
+    [items, loading, problem, search, mode, status],
+  );
 
   async function deleteCase(item: SummaryRow) {
     const displayTitle = item.title.trim() || item.case_no;

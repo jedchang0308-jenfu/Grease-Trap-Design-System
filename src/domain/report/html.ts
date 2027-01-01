@@ -2,15 +2,16 @@ import Decimal from "decimal.js";
 import {
   basisForTrack,
   calculationTrackOrder,
+  orderCalculations,
   modeDisplayFor,
   isAreaInputTask,
 } from "../rules/source-display";
 import {
+  asRecord,
   buildInputGroups,
   buildDesignResults,
   formatNumber,
   formulaValues,
-  reportTracksForMode,
   type ReportInputGroup,
   type ReportOutputCell,
 } from "./presentation";
@@ -32,13 +33,15 @@ import {
   type SnapshotRun,
 } from "./types";
 
+const entities: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#039;",
+};
 function escapeHtml(value: unknown): string {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+  return String(value ?? "").replace(/[&<>"']/g, (char) => entities[char]);
 }
 
 function cssString(value: unknown): string {
@@ -107,89 +110,72 @@ const primaryOutcomeFormulaCodesByTask: Record<string, readonly string[]> = {
   T06_EFFECTIVE_VOLUME_TO_FLOW: ["LEG-VOL-QM"],
 };
 
-function isPrimaryCalculationStep(
-  taskCode: string,
-  formulaCode: string,
-): boolean {
-  if (taskCode === "T01_DINERS_TO_FLOW")
-    return (
-      formulaCode === "CUR-DIN-Q" ||
-      formulaCode === "LEG-DIN-Q" ||
-      formulaCode === "LEG-MEAN-Q" ||
-      formulaCode.startsWith("LEG-PERIOD-")
-    );
-  if (taskCode === "T03_AREA_TO_FLOW")
-    return ["CUR-AREA-A", "CUR-AREA-Q", "LEG-AREA-N", "LEG-DIN-Q"].includes(
-      formulaCode,
-    );
-  if (taskCode === "T06_EFFECTIVE_VOLUME_TO_FLOW")
-    return ["LEG-VOL-QH", "LEG-VOL-QM"].includes(formulaCode);
-  return true;
+function primaryTest(task: string) {
+  if (task === "T01_DINERS_TO_FLOW")
+    return (code: string) =>
+      code === "CUR-DIN-Q" ||
+      code === "LEG-DIN-Q" ||
+      code === "LEG-MEAN-Q" ||
+      code.startsWith("LEG-PERIOD-");
+  if (task === "T03_AREA_TO_FLOW")
+    return (code: string) =>
+      code === "CUR-AREA-A" ||
+      code === "CUR-AREA-Q" ||
+      code === "LEG-AREA-N" ||
+      code === "LEG-DIN-Q";
+  if (task === "T06_EFFECTIVE_VOLUME_TO_FLOW")
+    return (code: string) => code === "LEG-VOL-QH" || code === "LEG-VOL-QM";
 }
 
-function isPrimaryOutcomeStep(
-  taskCode: string,
-  step: SnapshotRun["steps"][number],
-  run: SnapshotRun,
-): boolean {
-  if (
-    taskCode === "T05_DESIGN_TO_DINERS_AND_AREA" &&
-    ["CUR-REV-N-Q", "CUR-REV-N-G"].includes(step.formulaCode)
-  ) {
-    const candidates = run.steps.filter((candidate) =>
-      ["CUR-REV-N-Q", "CUR-REV-N-G"].includes(candidate.formulaCode),
-    );
-    try {
-      const limitingValue = candidates
-        .map((candidate) => new Decimal(candidate.result))
-        .reduce((minimum, value) => Decimal.min(minimum, value));
-      return new Decimal(step.result).equals(limitingValue);
-    } catch {
-      return false;
+const dinerLimits = ["CUR-REV-N-Q", "CUR-REV-N-G"];
+function limitingDiners(run: SnapshotRun) {
+  try {
+    let limit: Decimal | undefined;
+    for (const step of run.steps) {
+      if (!dinerLimits.includes(step.formulaCode)) continue;
+      const value = new Decimal(step.result);
+      limit = limit ? Decimal.min(limit, value) : value;
     }
+    return limit;
+  } catch {
+    return undefined;
   }
-  return (primaryOutcomeFormulaCodesByTask[taskCode] ?? []).includes(
-    step.formulaCode,
-  );
 }
 
-const formulaSubscriptTokens: Record<
-  string,
-  { base: string; subscript: string; suffix?: string }
-> = {
-  Qhour: { base: "Q", subscript: "hour" },
-  Qminute: { base: "Q", subscript: "minute" },
-  Veff: { base: "V", subscript: "eff" },
-  Qmeasured: { base: "Q", subscript: "measured" },
-  Qcapacity: { base: "Q", subscript: "capacity" },
-  Gcapacity: { base: "G", subscript: "capacity" },
-  Wm: { base: "W", subscript: "m" },
-  "Wm'": { base: "W", subscript: "m", suffix: "′" },
-  Gu: { base: "G", subscript: "u" },
-  Gb: { base: "G", subscript: "b" },
-  gu: { base: "g", subscript: "u" },
-  gb: { base: "g", subscript: "b" },
-  iu: { base: "i", subscript: "u" },
-  ib: { base: "i", subscript: "b" },
-  n0: { base: "n", subscript: "0" },
-  baseQi: { base: "baseQ", subscript: "i" },
-  ni: { base: "n", subscript: "i" },
-  qi: { base: "q", subscript: "i" },
-  ti: { base: "t", subscript: "i" },
-  N_by_Q: { base: "N", subscript: "by Q" },
-  N_by_G: { base: "N", subscript: "by G" },
-  nEquivalentMax: { base: "n", subscript: "EquivalentMax" },
+const formulaSubscriptTokens: Record<string, string> = {
+  Qhour: "Q<sub>hour</sub>",
+  Qminute: "Q<sub>minute</sub>",
+  Veff: "V<sub>eff</sub>",
+  Qmeasured: "Q<sub>measured</sub>",
+  Qcapacity: "Q<sub>capacity</sub>",
+  Gcapacity: "G<sub>capacity</sub>",
+  Wm: "W<sub>m</sub>",
+  "Wm'": "W<sub>m</sub>′",
+  Gu: "G<sub>u</sub>",
+  Gb: "G<sub>b</sub>",
+  gu: "g<sub>u</sub>",
+  gb: "g<sub>b</sub>",
+  iu: "i<sub>u</sub>",
+  ib: "i<sub>b</sub>",
+  n0: "n<sub>0</sub>",
+  baseQi: "baseQ<sub>i</sub>",
+  ni: "n<sub>i</sub>",
+  qi: "q<sub>i</sub>",
+  ti: "t<sub>i</sub>",
+  N_by_Q: "N<sub>by Q</sub>",
+  N_by_G: "N<sub>by G</sub>",
+  nEquivalentMax: "n<sub>EquivalentMax</sub>",
 };
 
+function formulaToken(token: string) {
+  const formatted = formulaSubscriptTokens[token];
+  if (!formatted) return escapeHtml(token);
+  return typeof formatted === "string" ? formatted : "<sub></sub>";
+}
+
 function formulaMarkup(value: string): string {
-  return value
-    .split(/([A-Za-z][A-Za-z0-9_']*)/)
-    .map((token) => {
-      const formatted = formulaSubscriptTokens[token];
-      if (!formatted) return escapeHtml(token);
-      return `${escapeHtml(formatted.base)}<sub>${escapeHtml(formatted.subscript)}</sub>${formatted.suffix ? escapeHtml(formatted.suffix) : ""}`;
-    })
-    .join("");
+  if (/^[A-Za-z][A-Za-z0-9_']*$/.test(value)) return formulaToken(value);
+  return value.replace(/[A-Za-z][A-Za-z0-9_']*|[&<>"']/g, formulaToken);
 }
 
 function flowComparisonValue(unit: string, value: string): string {
@@ -252,24 +238,23 @@ function stepComparisonValue(step: SnapshotRun["steps"][number]): string {
   return flowComparisonValue(step.unit, step.result);
 }
 
+const caseRoles = new Set(["案件資料", "本案條件", "設備資料", "實測資料"]);
+const sourceRoles = new Set([
+  "工程選值",
+  "法規表值",
+  "算法依據參數",
+  "本案調整值",
+]);
 function roleBadge(role: string): string {
-  const className = ["案件資料", "本案條件", "設備資料", "實測資料"].includes(
-    role,
-  )
+  const className = caseRoles.has(role)
     ? "role-case"
-    : ["工程選值", "法規表值", "算法依據參數", "本案調整值"].includes(role)
+    : sourceRoles.has(role)
       ? "role-source"
       : "role-derived";
   return `<span class="role-badge ${className}">${escapeHtml(role)}</span>`;
 }
 
-function inputRows(
-  group: ReportInputGroup,
-  role?: ReportInputGroup["rows"][number]["role"],
-): string {
-  const rows = role
-    ? group.rows.filter((row) => row.role === role)
-    : group.rows;
+function inputRows({ rows }: ReportInputGroup): string {
   if (!rows.length) {
     return `<p class="empty-note">本次快照沒有可列出的輸入條件；報告不以 0 或推測值補齊。</p>`;
   }
@@ -298,16 +283,28 @@ interface ComparisonInputRow {
   algorithmB: ComparisonInputCell | string;
 }
 
+type InputLookup = (
+  labels: string | string[],
+) => ReportInputGroup["rows"][number] | undefined;
+
+function indexInputs(group?: ReportInputGroup): InputLookup | undefined {
+  if (!group) return;
+  const rows = new Map<string, ReportInputGroup["rows"][number]>();
+  for (const row of group.rows)
+    if (!rows.has(row.label)) rows.set(row.label, row);
+  return (labels) =>
+    typeof labels === "string"
+      ? rows.get(labels)
+      : group.rows.find((row) => labels.includes(row.label));
+}
+
 function reportInputCell(
-  group: ReportInputGroup | undefined,
+  group: InputLookup | undefined,
   labels: string | string[],
   missingValue = "尚未輸入",
 ): ComparisonInputCell | string {
   if (!group) return "尚未完成";
-  const acceptedLabels = Array.isArray(labels) ? labels : [labels];
-  const row = group.rows.find((candidate) =>
-    acceptedLabels.includes(candidate.label),
-  );
+  const row = group(labels);
   return row
     ? {
         lines: [
@@ -323,40 +320,36 @@ function reportInputCell(
 }
 
 function reportStaticCell(
-  group: ReportInputGroup | undefined,
+  group: InputLookup | undefined,
   value: string,
 ): ComparisonInputCell | string {
   return group ? { lines: [{ value }] } : "尚未完成";
 }
 
 function optionalMetadataCell(
-  group: ReportInputGroup | undefined,
-  missingBasis: string,
+  group?: InputLookup,
 ): ComparisonInputCell | string {
   if (!group) return "尚未完成";
-  const basis = group.rows.find((row) => row.label === "取值依據")?.value;
-  return {
-    lines: [
-      {
-        label: "取值依據",
-        value: basis ?? missingBasis,
-      },
-    ],
-  };
+  const value = group("取值依據")?.value ?? "未填寫（選填）";
+  return { lines: [{ label: "取值依據", value }] };
 }
+
+type Step = SnapshotRun["steps"][number];
+type StepValues = Map<Step, ReturnType<typeof formulaValues>>;
 
 function comparisonRows(
   groups: ReportInputGroup[],
   snapshot: ReportSnapshotData,
+  parsed: StepValues,
 ): ComparisonInputRow[] {
-  const algorithmA = groups.find((group) => group.track === "LEGACY_QV");
-  const algorithmB = groups.find((group) => group.track === "CURRENT_QG");
+  const algorithmA = indexInputs(
+    groups.find((group) => group.track === "LEGACY_QV"),
+  );
+  const algorithmB = indexInputs(
+    groups.find((group) => group.track === "CURRENT_QG"),
+  );
   const runA = snapshot.runs.find((run) => run.track === "LEGACY_QV");
   const runB = snapshot.runs.find((run) => run.track === "CURRENT_QG");
-  const parsed = new Map<
-    SnapshotRun["steps"][number],
-    ReturnType<typeof formulaValues>
-  >();
   function formulaInputCell(
     run: SnapshotRun | undefined,
     symbol: string,
@@ -391,18 +384,7 @@ function comparisonRows(
   const taskCode = snapshot.case.taskCode;
   const areaTask = isAreaInputTask(taskCode);
   const reverseTask = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
-  const currentInputs =
-    snapshot.inputs !== null &&
-    typeof snapshot.inputs === "object" &&
-    !Array.isArray(snapshot.inputs)
-      ? (snapshot.inputs as Record<string, unknown>).currentInputs
-      : undefined;
-  const currentInputRecord =
-    currentInputs !== null &&
-    typeof currentInputs === "object" &&
-    !Array.isArray(currentInputs)
-      ? (currentInputs as Record<string, unknown>)
-      : undefined;
+  const currentInputRecord = asRecord(asRecord(snapshot.inputs)?.currentInputs);
   const rawDiningType = String(currentInputRecord?.diningType ?? "");
   const diningType = Object.prototype.hasOwnProperty.call(
     currentDinerFactors,
@@ -415,11 +397,11 @@ function comparisonRows(
     runB.ruleSet.version === "2020.1" &&
     runB.ruleSet.checksum === currentRuleChecksum;
   const dinerFactors =
-    currentRuleAvailable && diningType
+    !areaTask && currentRuleAvailable && diningType
       ? currentDinerFactors[diningType]
       : undefined;
   const areaFactors =
-    currentRuleAvailable && diningType
+    (areaTask || reverseTask) && currentRuleAvailable && diningType
       ? currentAreaFactors[diningType]
       : undefined;
   const inputRows: ComparisonInputRow[] = [];
@@ -497,51 +479,33 @@ function comparisonRows(
     }
     return undefined;
   };
-  const waterSourceNotes: string[] = [];
-  if (areaTask) {
-    const note = addWaterFormula("Wm", "Wm");
-    if (note) waterSourceNotes.push(note);
-    else if (areaFactors?.Wm)
-      algorithmBWaterLines.push({
-        label: "Wm",
-        value: areaFactors.Wm,
-        unit: "L/(m²·日)",
-      });
-  } else if (reverseTask) {
-    const dinerNote = addWaterFormula("Wm'", "Wm′");
-    if (dinerNote) waterSourceNotes.push(dinerNote);
-    else if (dinerFactors?.WmPrime)
-      algorithmBWaterLines.push({
-        label: "Wm′",
-        value: dinerFactors.WmPrime,
-        unit: "L/人",
-      });
+  const note = areaTask
+    ? addWaterFormula("Wm", "Wm")
+    : addWaterFormula("Wm'", "Wm′");
+  if (!areaTask && !note && dinerFactors?.WmPrime)
+    algorithmBWaterLines.push({
+      label: "Wm′",
+      value: dinerFactors.WmPrime,
+      unit: "L/人",
+    });
+  if ((areaTask && !note) || reverseTask) {
     if (areaFactors?.Wm)
       algorithmBWaterLines.push({
         label: "Wm",
         value: areaFactors.Wm,
         unit: "L/(m²·日)",
       });
-    else if (currentRuleAvailable)
+    else if (reverseTask && currentRuleAvailable)
       algorithmBWaterLines.push({
         label: "Wm（面積法）",
         value: "不適用此餐飲種類",
-      });
-  } else {
-    const note = addWaterFormula("Wm'", "Wm′");
-    if (note) waterSourceNotes.push(note);
-    else if (dinerFactors?.WmPrime)
-      algorithmBWaterLines.push({
-        label: "Wm′",
-        value: dinerFactors.WmPrime,
-        unit: "L/人",
       });
   }
   const currentRuleNote =
     algorithmB && currentRuleAvailable
       ? "給排水設計技術規範附錄第 5 點 來源表"
       : undefined;
-  const waterSourceNote = waterSourceNotes[0] ?? currentRuleNote;
+  const waterSourceNote = note ?? currentRuleNote;
   addRow(
     comparisonInputTableLabels.waterParameter,
     reportInputCell(algorithmA, "每人每餐產生污水量 q"),
@@ -605,39 +569,13 @@ function comparisonRows(
   );
 
   if (areaTask || reverseTask) {
-    const legacyDensity = algorithmA?.rows.find(
-      (row) => row.label === "人數密度",
-    );
-    const legacyTurnover = algorithmA?.rows.find(
-      (row) => row.label === "回轉率",
-    );
-    const legacyAreaParameters: ComparisonInputCell | string = algorithmA
-      ? {
-          lines: [
-            ...(legacyDensity
-              ? [
-                  {
-                    label: "人數密度",
-                    value: legacyDensity.value,
-                    unit: legacyDensity.unit,
-                  },
-                ]
-              : []),
-            ...(legacyTurnover
-              ? [
-                  {
-                    label: "回轉率",
-                    value: legacyTurnover.value,
-                    unit: legacyTurnover.unit,
-                  },
-                ]
-              : []),
-            ...(!legacyDensity && !legacyTurnover
-              ? [{ value: "本次快照未收錄參數值" }]
-              : []),
-          ],
-        }
-      : "尚未完成";
+    const legacyDensity = algorithmA?.("人數密度");
+    const legacyTurnover = algorithmA?.("回轉率");
+    const lines: ComparisonInputLine[] = [];
+    if (legacyDensity) lines.push(legacyDensity);
+    if (legacyTurnover) lines.push(legacyTurnover);
+    if (!lines.length) lines.push({ value: "本次快照未收錄參數值" });
+    const legacyAreaParameters = algorithmA ? { lines } : "尚未完成";
     const nCell = formulaInputCell(runB, "n");
     const nValue = nCell?.lines[0];
     const n0Value = formulaInputCell(runB, "n0")?.lines[0];
@@ -753,8 +691,8 @@ function comparisonRows(
   );
   addRow(
     comparisonInputTableLabels.selectionBasis,
-    optionalMetadataCell(algorithmA, "未填寫（選填）"),
-    optionalMetadataCell(algorithmB, "未填寫（選填）"),
+    optionalMetadataCell(algorithmA),
+    optionalMetadataCell(algorithmB),
   );
   addGroupValueRow(
     comparisonInputTableLabels.supplementaryData,
@@ -790,9 +728,10 @@ function inputOverview(
   groups: ReportInputGroup[],
   chapterNumber: string,
   snapshot: ReportSnapshotData,
+  parsed: StepValues,
 ): string {
   if (snapshot.case.mode === "DUAL_COMPARISON") {
-    const rows = comparisonRows(groups, snapshot);
+    const rows = comparisonRows(groups, snapshot, parsed);
     return `<div class="comparison-table-wrap"><table class="comparison-input-table"><thead><tr><th scope="col">${comparisonInputTableLabels.item}</th><th scope="col">${escapeHtml(basisForTrack("LEGACY_QV").shortLabel)}</th><th scope="col">${escapeHtml(basisForTrack("CURRENT_QG").shortLabel)}</th></tr></thead><tbody>${rows
       .map(
         (row) =>
@@ -854,7 +793,9 @@ function outputOverview(
           .map((track) => {
             const cell = row.cells[track];
             const emphasisClass =
-              cell.state === "VALUE" && primaryOutputLabels.includes(row.label)
+              cell.state === "VALUE" &&
+              (!includeReferenceCalculations ||
+                primaryOutputLabels.includes(row.label))
                 ? ' class="output-cell-final"'
                 : "";
             const definition =
@@ -869,21 +810,16 @@ function outputOverview(
 }
 
 function formulaValueTable(
-  step: SnapshotRun["steps"][number],
+  values: ReturnType<typeof formulaValues>,
   usesActualMinutes: boolean,
 ): string {
-  const values = formulaValues(step).map((value) =>
-    usesActualMinutes && value.symbol === "t"
-      ? { ...value, label: "每日廚房使用時間 t", role: "本案調整值" as const }
-      : value,
-  );
   if (!values.length)
     return `<p class="empty-note compact">本步驟沒有可列出的代入值。</p>`;
   return `<table class="formula-values"><thead><tr><th>符號</th><th>代表內容</th><th>數值</th><th>單位</th><th>資料角色</th></tr></thead><tbody>${values
-    .map(
-      (value) =>
-        `<tr><td class="symbol">${formulaMarkup(value.symbol)}</td><td>${escapeHtml(value.label)}</td><td class="number-cell">${escapeHtml(value.value)}</td><td>${escapeHtml(value.unit || "—")}</td><td>${roleBadge(value.role)}</td></tr>`,
-    )
+    .map(({ symbol, label, value, unit, role }) => {
+      const adjusted = usesActualMinutes && symbol === "t";
+      return `<tr><td class="symbol">${formulaMarkup(symbol)}</td><td>${escapeHtml(adjusted ? "每日廚房使用時間 t" : label)}</td><td class="number-cell">${escapeHtml(value)}</td><td>${escapeHtml(unit || "—")}</td><td>${roleBadge(adjusted ? "本案調整值" : role)}</td></tr>`;
+    })
     .join("")}</tbody></table>`;
 }
 
@@ -893,6 +829,8 @@ function algorithmProcess(
   chapterNumber: string,
   taskCode: string,
   includeReferenceCalculations: boolean,
+  isPrimary: ReturnType<typeof primaryTest>,
+  parsed: StepValues,
 ): string {
   const basis = basisForTrack(run.track);
   if (!run.steps.length)
@@ -900,10 +838,12 @@ function algorithmProcess(
   const usesActualMinutes =
     inputGroup?.track === "CURRENT_QG" &&
     inputGroup.rows.some((row) => row.label === "每日廚房使用時間 t");
+  const reverse = taskCode === "T05_DESIGN_TO_DINERS_AND_AREA";
+  const limit = reverse ? limitingDiners(run) : undefined;
   let referenceDividerInserted = false;
   const stepsMarkup = run.steps
     .map((step, index) => {
-      const primary = isPrimaryCalculationStep(taskCode, step.formulaCode);
+      const primary = isPrimary?.(step.formulaCode) ?? true;
       if (!primary && !includeReferenceCalculations) return "";
       const divider =
         !primary && !referenceDividerInserted
@@ -911,12 +851,17 @@ function algorithmProcess(
           : "";
       if (divider) referenceDividerInserted = true;
       const comparison = stepComparisonValue(step);
-      const primaryOutcome = isPrimaryOutcomeStep(taskCode, step, run);
+      const primaryOutcome =
+        reverse && dinerLimits.includes(step.formulaCode)
+          ? limit?.equals(step.result)
+          : primaryOutcomeFormulaCodesByTask[taskCode]?.includes(
+              step.formulaCode,
+            );
       const relevanceClass = primary ? "is-primary" : "is-reference";
       const resultClass =
         primaryOutcome && !comparison ? " step-primary-result" : "";
       const comparisonClass = primaryOutcome ? " step-primary-result" : "";
-      return `${divider}<li class="algorithm-step ${relevanceClass}"><p class="step-purpose"><span class="step-index">步驟 ${index + 1}</span>${escapeHtml(formulaPurpose(step.formulaCode))}</p><div class="step-content"><p class="step-line"><span class="step-label">公式</span><span class="step-expression">${formulaMarkup(step.expression)}</span></p><div class="formula-block"><p class="step-label">代入內容</p>${formulaValueTable(step, usesActualMinutes)}</div><p class="step-line"><span class="step-label">數值算式</span><span class="step-expression">${escapeHtml(step.substitution)}</span></p><p class="step-line step-result${resultClass}"><span class="step-label">計算結果</span><strong>${formatStepResult(step.result, step.unit)}</strong></p>${comparison ? `<p class="step-line step-comparison${comparisonClass}"><span class="step-label">每分鐘流量</span><strong>${comparison}</strong></p>` : ""}</div></li>`;
+      return `${divider}<li class="algorithm-step ${relevanceClass}"><p class="step-purpose"><span class="step-index">步驟 ${index + 1}</span>${escapeHtml(formulaPurpose(step.formulaCode))}</p><div class="step-content"><p class="step-line"><span class="step-label">公式</span><span class="step-expression">${formulaMarkup(step.expression)}</span></p><div class="formula-block"><p class="step-label">代入內容</p>${formulaValueTable(parsed.get(step) ?? formulaValues(step), usesActualMinutes)}</div><p class="step-line"><span class="step-label">數值算式</span><span class="step-expression">${escapeHtml(step.substitution)}</span></p><p class="step-line step-result${resultClass}"><span class="step-label">計算結果</span><strong>${formatStepResult(step.result, step.unit)}</strong></p>${comparison ? `<p class="step-line step-comparison${comparisonClass}"><span class="step-label">每分鐘流量</span><strong>${comparison}</strong></p>` : ""}</div></li>`;
     })
     .join("");
   if (!stepsMarkup) return "";
@@ -926,45 +871,45 @@ function algorithmProcess(
 function missingWorkflowBanner(snapshot: ReportSnapshotData): string {
   if (snapshot.case.mode !== "DUAL_COMPARISON" || snapshot.runs.length !== 1)
     return "";
-  const completed = snapshot.runs.map(
-    (run) => basisForTrack(run.track).shortLabel,
-  );
-  const missing = reportTracksForMode(snapshot.case.mode)
-    .filter((track) => !snapshot.runs.some((run) => run.track === track))
+  const completed = snapshot.runs[0].track;
+  const missing = calculationTrackOrder
+    .filter((track) => track !== completed)
     .map((track) => basisForTrack(track).shortLabel);
-  return `<div class="banner warning"><strong>本次只完成一份算法依據</strong><br>已完成：${escapeHtml(completed.join("、"))}。${missing.length ? `未完成：${escapeHtml(missing.join("、"))}；報告不會填入推測數字。` : ""}</div>`;
+  return `<div class="banner warning"><strong>本次只完成一份算法依據</strong><br>已完成：${escapeHtml(basisForTrack(completed).shortLabel)}。${missing.length ? `未完成：${escapeHtml(missing.join("、"))}；報告不會填入推測數字。` : ""}</div>`;
+}
+
+interface ReportOptions {
+  includeReferenceCalculations?: boolean;
+  provenance?: "REGENERATED_HISTORY" | "LEGACY_ISSUED";
+  legacyIssuedAt?: string;
+  legacyIssuedBy?: string;
 }
 
 export function renderReportHtml(
   snapshot: ReportSnapshotData,
   documentKind: ReportDocumentKind = "DRAFT",
-  options: {
-    includeReferenceCalculations?: boolean;
-    provenance?: "REGENERATED_HISTORY" | "LEGACY_ISSUED";
-    legacyIssuedAt?: string;
-    legacyIssuedBy?: string;
-  } = {},
-): string {
-  const isFormal = documentKind === "FORMAL";
+  options: ReportOptions = {},
+) {
+  const render = reportRenderer(snapshot, options);
+  return render(documentKind, snapshot.reportNumber);
+}
+
+export function reportRenderer(
+  snapshot: ReportSnapshotData,
+  options: ReportOptions,
+) {
   const includeReferenceCalculations =
     options.includeReferenceCalculations ?? false;
   const regeneratedHistory = options.provenance === "REGENERATED_HISTORY";
   const legacyIssued = options.provenance === "LEGACY_ISSUED";
-  const orderedRuns = [
-    ...calculationTrackOrder.flatMap((track) =>
-      snapshot.runs.filter((run) => run.track === track),
-    ),
-    ...snapshot.runs.filter(
-      (run) => !calculationTrackOrder.some((track) => track === run.track),
-    ),
-  ];
+  const orderedRuns = orderCalculations(snapshot.runs);
+  const parsed: StepValues = new Map();
+  const isPrimary = primaryTest(snapshot.case.taskCode);
   const hasReferenceCalculations =
     !includeReferenceCalculations &&
+    isPrimary &&
     orderedRuns.some((run) =>
-      run.steps.some(
-        (step) =>
-          !isPrimaryCalculationStep(snapshot.case.taskCode, step.formulaCode),
-      ),
+      run.steps.some((step) => !isPrimary(step.formulaCode)),
     );
   const calculationSectionTitle = hasReferenceCalculations
     ? "本次計算任務過程"
@@ -972,83 +917,96 @@ export function renderReportHtml(
   const calculationGuide = includeReferenceCalculations
     ? "採用值依規則取整；以下列出完整計算步驟。"
     : "採用值依規則取整；以下僅列本次計算任務的計算步驟。";
-  const reportNumber = isFormal
-    ? snapshot.reportNumber
-    : REPORT_NUMBER_PLACEHOLDER;
   const task = taskLabels[snapshot.case.taskCode] ?? "設計需求計算";
-  const reportTitleBase = isFormal
-    ? "油脂截留器設計計算報告"
-    : "油脂截留器設計計算報告草稿";
-  const reportTitle = legacyIssued
-    ? `${reportTitleBase}（舊系統已簽發紀錄）`
-    : regeneratedHistory
-      ? `${reportTitleBase}（歷史版本重新產生）`
-      : reportTitleBase;
   const versionLabel = `版本 ${snapshot.case.revisionNo}`;
-  const coverDocumentMeta = isFormal
-    ? `<p>報告編號：${escapeHtml(reportNumber)}</p><p>版次：${escapeHtml(versionLabel)}</p>`
-    : `<p>文件狀態：草稿</p>`;
-  const provenanceMarkup = legacyIssued
-    ? `<div class="banner warning historical-provenance"><strong>舊系統已簽發紀錄，僅供查閱</strong><br>依歷史報告快照產生的預覽。<br>原簽發時間：${escapeHtml(options.legacyIssuedAt)}；原簽發者：${escapeHtml(snapshot.schemaVersion === "1.0" ? snapshot.actors.issuedBy : options.legacyIssuedBy)}（${escapeHtml(options.legacyIssuedBy)}）${snapshot.schemaVersion === "1.0" ? `<br>原快照限制說明：${escapeHtml(snapshot.limitation)}` : ""}</div>`
-    : regeneratedHistory
-      ? `<div class="banner warning historical-provenance"><strong>歷史版本重新產生</strong><br>本文件使用保存的歷史資料套用目前版型重新產生，不是當時的原始 PDF。</div>`
-      : "";
-  const reportNumberHeader = isFormal
-    ? `"報告編號：" ${cssString(reportNumber)}`
-    : '"報告草稿"';
-  const reportVersionHeader = isFormal
-    ? `"版次：" ${cssString(versionLabel)}`
-    : '""';
-  const screenFooterStatus = regeneratedHistory
-    ? '<span class="screen-footer-page">歷史版本重新產生</span>'
-    : isFormal
-      ? '<span class="screen-footer-page">正式報告</span>'
-      : "";
-  const footerLogo = jenfuLogoDataUri();
-  const footerLogoRule = footerLogo
-    ? `background-image: url("${footerLogo}"); background-repeat: no-repeat; background-position: right 28mm center; background-size: 3.2mm auto;`
-    : "";
   const inputGroups = buildInputGroups(
     snapshot.inputs,
     orderedRuns.map((run) => run.track),
   );
-  const hiddenInputLabels = new Set(
-    referenceOnlyInputLabelsByTask[snapshot.case.taskCode] ?? [],
-  );
-  const visibleInputGroups = includeReferenceCalculations
-    ? inputGroups
-    : inputGroups.map((group) => ({
-        ...group,
-        rows: group.rows.filter((row) => !hiddenInputLabels.has(row.label)),
-      }));
+  const hiddenInputLabels =
+    referenceOnlyInputLabelsByTask[snapshot.case.taskCode];
+  const visibleInputGroups =
+    includeReferenceCalculations || !hiddenInputLabels
+      ? inputGroups
+      : inputGroups.map((group) => ({
+          ...group,
+          rows: group.rows.filter(
+            (row) => !hiddenInputLabels.includes(row.label),
+          ),
+        }));
   const mode = modeDisplayFor(snapshot.case.mode);
-  const summaryItems = [
-    { label: "案件", value: `${snapshot.case.caseNo} / ${versionLabel}` },
-    { label: "客戶", value: snapshot.case.customer },
-    { label: "設置地點", value: snapshot.case.location },
-    { label: "本次計算任務", value: task },
-    { label: "算法依據", value: mode.label },
-  ];
-  const summaryMarkup = summaryItems
-    .reduce<string[]>((rows, item, index) => {
-      if (index % 2 !== 0) return rows;
-      const next = summaryItems[index + 1];
-      rows.push(
-        next
-          ? `<tr><th scope="row">${escapeHtml(item.label)}</th><td>${escapeHtml(item.value)}</td><th scope="row">${escapeHtml(next.label)}</th><td>${escapeHtml(next.value)}</td></tr>`
-          : `<tr><th scope="row">${escapeHtml(item.label)}</th><td colspan="3">${escapeHtml(item.value)}</td></tr>`,
-      );
-      return rows;
-    }, [])
+  const summaryMarkup = [
+    [
+      "案件",
+      `${snapshot.case.caseNo} / ${versionLabel}`,
+      "客戶",
+      snapshot.case.customer,
+    ],
+    ["設置地點", snapshot.case.location, "本次計算任務", task],
+    ["算法依據", mode.label],
+  ]
+    .map(([label, value, next, other]) =>
+      next
+        ? `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(value)}</td><th scope="row">${escapeHtml(next)}</th><td>${escapeHtml(other)}</td></tr>`
+        : `<tr><th scope="row">${escapeHtml(label)}</th><td colspan="3">${escapeHtml(value)}</td></tr>`,
+    )
     .join("");
-  const groupForTrack = (track: string) =>
-    visibleInputGroups.find((group) => group.track === track);
   const detailsClass = "page-break";
-  const methodChapterNumbers = new Map<string, string>(
-    inputGroups.map((group, index) => [group.track, `4.${index + 1}`]),
-  );
+  const processMarkup = () =>
+    orderedRuns
+      .map((run, index) => {
+        const position = visibleInputGroups.findIndex(
+          (group) => group.track === run.track,
+        );
+        return algorithmProcess(
+          run,
+          visibleInputGroups[position],
+          `4.${(position < 0 ? index : position) + 1}`,
+          snapshot.case.taskCode,
+          includeReferenceCalculations,
+          isPrimary,
+          parsed,
+        );
+      })
+      .join("");
 
-  return `<!doctype html>
+  const body = `<section class="overview"><h2>1 案件資料</h2><table class="summary-table"><tbody>${summaryMarkup}</tbody></table>${missingWorkflowBanner(snapshot)}<h2>2 本次輸入條件</h2>${inputOverview(visibleInputGroups, "2", snapshot, parsed)}<div class="result-section"><h2>3 本次設計結果</h2>${outputOverview(snapshot, includeReferenceCalculations)}</div></section>
+ <section class="${detailsClass}"><h2>4 ${calculationSectionTitle}</h2><p class="comparison-guide"><strong>本次計算任務｜${escapeHtml(task)}</strong><span>${calculationGuide}</span></p>${processMarkup()}</section>`;
+  return (documentKind: ReportDocumentKind, number: string) => {
+    const isFormal = documentKind === "FORMAL";
+    const reportNumber = isFormal ? number : REPORT_NUMBER_PLACEHOLDER;
+    const reportTitleBase = isFormal
+      ? "油脂截留器設計計算報告"
+      : "油脂截留器設計計算報告草稿";
+    const reportTitle = legacyIssued
+      ? `${reportTitleBase}（舊系統已簽發紀錄）`
+      : regeneratedHistory
+        ? `${reportTitleBase}（歷史版本重新產生）`
+        : reportTitleBase;
+    const coverDocumentMeta = isFormal
+      ? `<p>報告編號：${escapeHtml(reportNumber)}</p><p>版次：${escapeHtml(versionLabel)}</p>`
+      : `<p>文件狀態：草稿</p>`;
+    const provenanceMarkup = legacyIssued
+      ? `<div class="banner warning historical-provenance"><strong>舊系統已簽發紀錄，僅供查閱</strong><br>依歷史報告快照產生的預覽。<br>原簽發時間：${escapeHtml(options.legacyIssuedAt)}；原簽發者：${escapeHtml(snapshot.schemaVersion === "1.0" ? snapshot.actors.issuedBy : options.legacyIssuedBy)}（${escapeHtml(options.legacyIssuedBy)}）${snapshot.schemaVersion === "1.0" ? `<br>原快照限制說明：${escapeHtml(snapshot.limitation)}` : ""}</div>`
+      : regeneratedHistory
+        ? `<div class="banner warning historical-provenance"><strong>歷史版本重新產生</strong><br>本文件使用保存的歷史資料套用目前版型重新產生，不是當時的原始 PDF。</div>`
+        : "";
+    const reportNumberHeader = isFormal
+      ? `"報告編號：" ${cssString(reportNumber)}`
+      : '"報告草稿"';
+    const reportVersionHeader = isFormal
+      ? `"版次：" ${cssString(versionLabel)}`
+      : '""';
+    const screenFooterStatus = regeneratedHistory
+      ? '<span class="screen-footer-page">歷史版本重新產生</span>'
+      : isFormal
+        ? '<span class="screen-footer-page">正式報告</span>'
+        : "";
+    const footerLogo = jenfuLogoDataUri();
+    const footerLogoRule = footerLogo
+      ? `background-image: url("${footerLogo}"); background-repeat: no-repeat; background-position: right 28mm center; background-size: 3.2mm auto;`
+      : "";
+    return `<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><title>${escapeHtml(reportNumber)} - ${escapeHtml(reportTitle)}</title><link rel="stylesheet" href="/report-fonts/report-font.css" data-report-font>
 <style>
 @page cover { size: A4; margin: 12.7mm; @top-center { content: none; } @bottom-center { content: none; } @bottom-right { content: none; } }
@@ -1180,7 +1138,7 @@ thead th { background: #F2F2F2; color: #111; font-size: 8pt; font-weight: 700; t
 @media print { html, body { background: #fff; } .cover-page, .report-body { box-shadow: none; } .screen-report-header, .screen-report-footer { display: none; } }
 </style></head><body>
  <section class="cover-page"><div class="cover-brand">${logoMarkup("jenfu-logo cover-logo")}<div class="cover-company-cn">鉦富機械有限公司</div></div><h1 class="cover-title">${escapeHtml(reportTitle)}</h1><div class="cover-spacer"></div><div class="cover-meta"><div class="cover-meta-strip"></div><div class="cover-meta-body">${coverDocumentMeta}${regeneratedHistory ? "<p>資料來源：歷史版本重新產生</p>" : ""}</div></div></section>
- <main class="report-body">${provenanceMarkup}<section class="overview"><h2>1 案件資料</h2><table class="summary-table"><tbody>${summaryMarkup}</tbody></table>${missingWorkflowBanner(snapshot)}<h2>2 本次輸入條件</h2>${inputOverview(visibleInputGroups, "2", snapshot)}<div class="result-section"><h2>3 本次設計結果</h2>${outputOverview(snapshot, includeReferenceCalculations)}</div></section>
- <section class="${detailsClass}"><h2>4 ${calculationSectionTitle}</h2><p class="comparison-guide"><strong>本次計算任務｜${escapeHtml(task)}</strong><span>${calculationGuide}</span></p>${orderedRuns.map((run, index) => algorithmProcess(run, groupForTrack(run.track), methodChapterNumbers.get(run.track) ?? `4.${index + 1}`, snapshot.case.taskCode, includeReferenceCalculations)).join("")}</section><div class="screen-report-footer"><span></span>${screenFooterStatus}<span class="screen-footer-brand">${logoMarkup("screen-footer-logo")}鉦富機械有限公司</span></div></main>
+ <main class="report-body">${provenanceMarkup}${body}<div class="screen-report-footer"><span></span>${screenFooterStatus}<span class="screen-footer-brand">${logoMarkup("screen-footer-logo")}鉦富機械有限公司</span></div></main>
 </body></html>`;
+  };
 }

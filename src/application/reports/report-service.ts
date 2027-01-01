@@ -5,8 +5,8 @@ import {
 import { platformRequest } from "@/infrastructure/data/platform-api";
 import { AppProblem } from "@/application/problem";
 import { getLatestCase, mutateCase } from "@/application/cases/repository";
-import { renderReportHtml } from "@/domain/report/html";
-import { calculationTrackOrder } from "@/domain/rules/source-display";
+import { renderReportHtml, reportRenderer } from "@/domain/report/html";
+import { orderCalculations } from "@/domain/rules/source-display";
 import {
   REPORT_NUMBER_PLACEHOLDER,
   type ReportSnapshotData,
@@ -173,35 +173,26 @@ export function reportPreviewFromSnapshot<T extends Record<string, unknown>>(
   options: { historical?: boolean } = {},
 ) {
   const historical = options.historical === true;
-  const formalSnapshot = {
-    ...snapshot,
-    reportNumber: snapshot.case.caseNo,
-  };
+  const snapshotHash = sha256(snapshot);
+  const render = (includeReferenceCalculations: boolean) =>
+    reportRenderer(snapshot, {
+      includeReferenceCalculations,
+      provenance: historical ? "REGENERATED_HISTORY" : undefined,
+    });
+  const primary = render(false);
+  const full = render(true);
+  const number = snapshot.case.caseNo;
   return {
     ...metadata,
     historical,
     reportNumber: REPORT_NUMBER_PLACEHOLDER,
-    snapshotHash: sha256(snapshot),
+    snapshotHash,
     case: snapshot.case,
     assessments: snapshot.assessments,
-    html: renderReportHtml(snapshot, "DRAFT", {
-      provenance: historical ? "REGENERATED_HISTORY" : undefined,
-    }),
-    formalHtml: renderReportHtml(formalSnapshot, "FORMAL", {
-      provenance: historical ? "REGENERATED_HISTORY" : undefined,
-    }),
-    htmlWithReferenceCalculations: renderReportHtml(snapshot, "DRAFT", {
-      includeReferenceCalculations: true,
-      provenance: historical ? "REGENERATED_HISTORY" : undefined,
-    }),
-    formalHtmlWithReferenceCalculations: renderReportHtml(
-      formalSnapshot,
-      "FORMAL",
-      {
-        includeReferenceCalculations: true,
-        provenance: historical ? "REGENERATED_HISTORY" : undefined,
-      },
-    ),
+    html: primary("DRAFT", number),
+    formalHtml: primary("FORMAL", number),
+    htmlWithReferenceCalculations: full("DRAFT", number),
+    formalHtmlWithReferenceCalculations: full("FORMAL", number),
   };
 }
 
@@ -217,14 +208,7 @@ function buildSnapshot(
       retryable: false,
     });
   }
-  const orderedCalculations = [
-    ...calculationTrackOrder.flatMap((track) =>
-      item.calculations.filter((run) => run.track === track),
-    ),
-    ...item.calculations.filter(
-      (run) => !calculationTrackOrder.some((track) => track === run.track),
-    ),
-  ];
+  const orderedCalculations = orderCalculations(item.calculations);
   const runs: SnapshotRun[] = orderedCalculations.map((run) => ({
     id: run.id,
     track: run.track,

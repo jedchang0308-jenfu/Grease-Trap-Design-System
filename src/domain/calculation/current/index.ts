@@ -14,7 +14,6 @@ import {
   decimal,
   decimalString,
   DomainInputError,
-  floorTenth,
   sourceDisplayTenth,
   step,
   type CalculationStep,
@@ -87,11 +86,29 @@ export function resolveN0(
   return result;
 }
 
+function upperIndex(area: Decimal) {
+  let low = 0,
+    high: number = a36Areas.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (area.lte(a36Areas[mid])) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
+type Segment = { base: Decimal; delta?: Decimal };
 function lookupN0(
   diningType: DiningType,
   area: Decimal,
+  index = upperIndex(area),
+  segments?: Segment[],
+  tenth?: number,
 ): N0Resolution | string {
-  if (diningType === "CHINESE" && area.eq(610)) {
+  if (
+    diningType === "CHINESE" &&
+    (tenth === undefined ? area.eq(610) : tenth === 6100)
+  ) {
     return { value: new Decimal("3.4"), state: "SOURCE_EXCEPTION" };
   }
 
@@ -101,12 +118,11 @@ function lookupN0(
       "diningType",
     ]);
 
-  const index = a36Areas.findIndex((point) => area.lte(point));
-  if (index < 0 || (index === 0 && area.lt(a36Areas[0])))
+  if (index === a36Areas.length || (index === 0 && area.lt(a36Areas[0])))
     return "所選面積超出 A-36 可用來源範圍。";
   const upperArea = a36Areas[index];
   const upper = row[index];
-  if (area.eq(upperArea)) {
+  if (tenth === undefined ? area.eq(upperArea) : tenth === upperArea * 10) {
     return upper === null
       ? "所選面積落在 A-36 無來源數值區間。"
       : { value: new Decimal(upper), state: "EXACT" };
@@ -115,13 +131,32 @@ function lookupN0(
   const lower = row[index - 1];
   if (lower === null || upper === null)
     return "所選面積不可跨 A-36 空白或破折號區間內插。";
-  const ratio = area.minus(lowerArea).div(upperArea - lowerArea);
+  let segment = segments?.[index];
+  if (!segment) {
+    segment = {
+      base: new Decimal(lower),
+      delta: lower === upper ? undefined : new Decimal(upper).minus(lower),
+    };
+    if (segments) segments[index] = segment;
+  }
+  const { base, delta } = segment;
+  const value = delta
+    ? base.plus(delta.mul(area.minus(lowerArea).div(upperArea - lowerArea)))
+    : base;
   return {
-    value: new Decimal(lower).plus(new Decimal(upper).minus(lower).mul(ratio)),
+    value,
     state: "INTERPOLATED",
     lowerArea,
     upperArea,
   };
+}
+
+function roundedLoads(
+  q: Decimal,
+  g: Decimal,
+  round: (value: Decimal) => Decimal,
+) {
+  return { qLpm: decimalString(round(q)), gKg: decimalString(round(g)) };
 }
 
 export function calculateCurrentByDiners(
@@ -135,10 +170,7 @@ export function calculateCurrentByDiners(
   const t = input.actualUseMinutes
     ? decimal(input.actualUseMinutes, "actualUseMinutes")
     : new Decimal(factors.t);
-  const wm = new Decimal(factors.WmPrime);
-  const k = new Decimal(factors.k);
-  const gu = new Decimal(factors.gu);
-  const gb = new Decimal(factors.gb);
+  const { WmPrime: wm, k, gu, gb } = factors;
   const q = people.mul(wm).div(t).mul(k);
   const guLoad = people.mul(gu).mul(iu).div(1000);
   const gbLoad = people.mul(gb).mul(ib).div(1000);
@@ -177,14 +209,8 @@ export function calculateCurrentByDiners(
     methodCode: "CURRENT_BY_DINERS",
     semantics: `${calculationBasisDisplay.CURRENT_QG.shortLabel}計算結果`,
     raw: { qLpm: decimalString(q), gKg: decimalString(g) },
-    sourceDisplay: {
-      qLpm: decimalString(sourceDisplayTenth(q)),
-      gKg: decimalString(sourceDisplayTenth(g)),
-    },
-    adopted: {
-      qLpm: decimalString(ceilTenth(q)),
-      gKg: decimalString(ceilTenth(g)),
-    },
+    sourceDisplay: roundedLoads(q, g, sourceDisplayTenth),
+    adopted: roundedLoads(q, g, ceilTenth),
     steps,
     warnings: [],
     metadata: {
@@ -212,10 +238,7 @@ export function calculateCurrentByArea(
   const t = input.actualUseMinutes
     ? decimal(input.actualUseMinutes, "actualUseMinutes")
     : new Decimal(factors.t);
-  const wm = new Decimal(factors.Wm);
-  const k = new Decimal(factors.k);
-  const gu = new Decimal(factors.gu);
-  const gb = new Decimal(factors.gb);
+  const { Wm: wm, k, gu, gb } = factors;
   const utilization = n.div(n0.value);
   const q = area.mul(wm).mul(utilization).div(t).mul(k);
   const guLoad = area.mul(gu).mul(utilization).mul(iu).div(1000);
@@ -287,14 +310,8 @@ export function calculateCurrentByArea(
       totalAreaM2: decimalString(area),
       n0: decimalString(n0.value),
     },
-    sourceDisplay: {
-      qLpm: decimalString(sourceDisplayTenth(q)),
-      gKg: decimalString(sourceDisplayTenth(g)),
-    },
-    adopted: {
-      qLpm: decimalString(ceilTenth(q)),
-      gKg: decimalString(ceilTenth(g)),
-    },
+    sourceDisplay: roundedLoads(q, g, sourceDisplayTenth),
+    adopted: roundedLoads(q, g, ceilTenth),
     steps,
     warnings,
     metadata: {
@@ -329,34 +346,45 @@ export function reverseCurrentByCapacity(
   const nByG = gCapacity
     .mul(1000)
     .div(new Decimal(factors.gu).mul(iu).plus(new Decimal(factors.gb).mul(ib)));
-  const dinerMin = Decimal.min(nByQ, nByG);
-  const dinerMax = dinerMin.ceil().eq(dinerMin)
-    ? dinerMin.minus(1).floor()
-    : dinerMin.floor();
+  const control = nByQ.comparedTo(nByG);
+  const dinerMin = control <= 0 || nByQ.isNaN() ? nByQ : nByG;
+  const dinerMax = dinerMin.isInteger() ? dinerMin.minus(1) : dinerMin.floor();
 
   let areaMax: Decimal | null = null;
   let areaQ: Decimal | null = null;
   let areaG: Decimal | null = null;
-  const areaT = input.actualUseMinutes
-    ? decimal(input.actualUseMinutes, "actualUseMinutes")
-    : new Decimal(areaFactors.t);
+  const areaT = input.actualUseMinutes ? dinerT : new Decimal(areaFactors.t);
   const n = new Decimal(nValue);
   const load = new Decimal(areaFactors.gu)
     .mul(iu)
     .plus(new Decimal(areaFactors.gb).mul(ib));
-  // 由大到小逐一檢查，保留 A-36 空白區間及中餐 610 m² 特例。
-  for (let tenth = 15000; tenth > 0; tenth -= 1) {
-    const area = new Decimal(tenth).div(10);
-    const n0 = lookupN0(input.diningType, area);
+  const row = currentN0Table[input.diningType];
+  const water = new Decimal(areaFactors.Wm);
+  const peak = new Decimal(areaFactors.k);
+  // 上界空白的區間沒有有效內插值，保留中餐 610 m² 特例及下一個端點。
+  const special = input.diningType === "CHINESE" ? 6100 : 0;
+  const segments: Segment[] = [];
+  let previous: Decimal | undefined, utilization: Decimal | undefined;
+  let index = a36Areas.length - 1;
+  for (let tenth = 15000; tenth >= a36Areas[0] * 10; tenth--) {
+    if (index && tenth === a36Areas[index - 1] * 10) index--;
+    if (row?.[index] === null && tenth !== special) {
+      if (!index) break;
+      tenth =
+        Math.max(a36Areas[index - 1] * 10, special < tenth ? special : 0) + 1;
+      continue;
+    }
+    const area = new Decimal(tenth / 10);
+    const n0 = lookupN0(input.diningType, area, index, segments, tenth);
     if (typeof n0 === "string") continue;
-    const utilization = n.div(n0.value);
-    const q = area
-      .mul(areaFactors.Wm)
-      .mul(utilization)
-      .div(areaT)
-      .mul(areaFactors.k);
+    if (!utilization || n0.value !== previous) {
+      previous = n0.value;
+      utilization = n.div(previous);
+    }
+    const q = area.mul(water).mul(utilization).div(areaT).mul(peak);
+    if (!q.lt(qCapacity)) continue;
     const g = area.mul(utilization).mul(load).div(1000);
-    if (q.lt(qCapacity) && g.lt(gCapacity)) {
+    if (g.lt(gCapacity)) {
       areaMax = area;
       areaQ = q;
       areaG = g;
@@ -364,13 +392,6 @@ export function reverseCurrentByCapacity(
     }
   }
 
-  const qControlsDiners = nByQ.lt(nByG);
-  const gControlsDiners = nByG.lt(nByQ);
-  const controllingCondition = qControlsDiners
-    ? "Q"
-    : gControlsDiners
-      ? "G"
-      : "Q_AND_G";
   const steps: CalculationStep[] = [];
   step(
     steps,
@@ -401,6 +422,10 @@ export function reverseCurrentByCapacity(
       "A-34～A-36",
     );
   }
+  const adopted = {
+    dinersEquivalentMax: decimalString(dinerMax),
+    areaEquivalentMaxM2: areaMax ? decimalString(areaMax) : null,
+  };
   return {
     track: "CURRENT_QG",
     methodCode: "CURRENT_REVERSE_BY_CAPACITY",
@@ -408,17 +433,13 @@ export function reverseCurrentByCapacity(
     raw: {
       dinersByQ: decimalString(nByQ),
       dinersByG: decimalString(nByG),
-      dinersEquivalentMax: decimalString(dinerMax),
-      areaEquivalentMaxM2: areaMax ? decimalString(areaMax) : null,
+      ...adopted,
       qAtAreaMaxLpm: areaQ ? decimalString(areaQ) : null,
       gAtAreaMaxKg: areaG ? decimalString(areaG) : null,
     },
     sourceDisplay: {},
-    adopted: {
-      dinersEquivalentMax: decimalString(dinerMax),
-      areaEquivalentMaxM2: areaMax ? decimalString(floorTenth(areaMax)) : null,
-    },
-    controllingCondition,
+    adopted,
+    controllingCondition: control < 0 ? "Q" : control > 0 ? "G" : "Q_AND_G",
     steps,
     warnings: [
       {
@@ -447,11 +468,10 @@ export function calculateCurrentCompositeByDiners(
     ]);
   const results = candidates.map(calculateCurrentByDiners);
   const selected = results.reduce((best, candidate) => {
-    const bestQ = new Decimal(best.raw.qLpm!);
-    const candidateQ = new Decimal(candidate.raw.qLpm!);
-    const bestG = new Decimal(best.raw.gKg!);
-    const candidateG = new Decimal(candidate.raw.gKg!);
-    return candidateQ.gt(bestQ) || candidateG.gt(bestG) ? candidate : best;
+    return new Decimal(candidate.raw.qLpm!).gt(best.raw.qLpm!) ||
+      new Decimal(candidate.raw.gKg!).gt(best.raw.gKg!)
+      ? candidate
+      : best;
   });
   return { selected, candidates: results };
 }

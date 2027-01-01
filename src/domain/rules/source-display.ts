@@ -6,6 +6,16 @@ export const calculationTrackOrder: readonly CalculationTrack[] = [
   "CURRENT_QG",
 ];
 
+export function orderCalculations<T extends { track: string }>(runs: T[]) {
+  const rank = (run: T) =>
+    run.track === calculationTrackOrder[0]
+      ? 0
+      : run.track === calculationTrackOrder[1]
+        ? 1
+        : 2;
+  return runs.slice().sort((a, b) => rank(a) - rank(b));
+}
+
 export interface CalculationBasisDisplay {
   sourceCode: string;
   documentName: string;

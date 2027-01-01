@@ -260,7 +260,7 @@ const legacyInputFields: InputFieldDefinition[] = [
   },
 ];
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
@@ -274,33 +274,38 @@ function rowsFromFields(
   input: Record<string, unknown>,
   fields: InputFieldDefinition[],
 ): ReportInputRow[] {
-  return fields.flatMap((field) => {
-    if (field.show && !field.show(input)) return [];
+  const rows: ReportInputRow[] = [];
+  for (const field of fields) {
+    if (field.show && !field.show(input)) continue;
     const raw = input[field.key];
-    if (!hasDisplayValue(raw)) return [];
-    return [
-      {
-        label: field.label,
-        value: field.format ? field.format(raw) : String(raw),
-        unit: field.unit,
-        role: field.role,
-        sourceNote: field.note?.(raw, input),
-      },
-    ];
-  });
+    const value = String(raw ?? "");
+    if (!value.trim()) continue;
+    rows.push({
+      label: field.label,
+      value: field.format ? field.format(raw) : value,
+      unit: field.unit,
+      role: field.role,
+      sourceNote: field.note?.(raw, input),
+    });
+  }
+  return rows;
 }
 
-function legacyPeriodRows(input: Record<string, unknown>): ReportInputRow[] {
-  if (!Array.isArray(input.periods)) return [];
-  return input.periods.flatMap((period, index) => {
+function legacyRows(input: Record<string, unknown>): ReportInputRow[] {
+  if (!Array.isArray(input.periods))
+    return rowsFromFields(input, legacyInputFields);
+  let needsQ = false,
+    needsT = false;
+  const periods: ReportInputRow[] = [];
+  input.periods.forEach((period, index) => {
     const record = asRecord(period);
-    if (!record) return [];
+    if (!record) return;
     const name = hasDisplayValue(record.label)
       ? String(record.label)
       : `餐期 ${index + 1}`;
-    const rows: ReportInputRow[] = [];
+
     if (hasDisplayValue(record.people)) {
-      rows.push({
+      periods.push({
         label: `${name}用餐人數`,
         value: String(record.people),
         unit: "人/餐",
@@ -308,48 +313,32 @@ function legacyPeriodRows(input: Record<string, unknown>): ReportInputRow[] {
       });
     }
     if (hasDisplayValue(record.qLitersPerPersonMeal)) {
-      rows.push({
+      periods.push({
         label: `${name}每人每餐產生污水量`,
         value: String(record.qLitersPerPersonMeal),
         unit: "L/(人·餐)",
         role: "工程選值",
       });
-    }
+    } else needsQ = true;
     if (hasDisplayValue(record.operationHours)) {
-      rows.push({
+      periods.push({
         label: `${name}廚房污水持續流出時間`,
         value: String(record.operationHours),
         unit: "h",
         role: "案件資料",
       });
-    }
-    return rows;
+    } else needsT = true;
   });
-}
-
-function legacyRows(input: Record<string, unknown>): ReportInputRow[] {
-  let fields = legacyInputFields;
-  if (
-    input.aggregation === "SOURCE_ARITHMETIC_MEAN" &&
-    Array.isArray(input.periods)
-  ) {
-    const periods = input.periods
-      .map(asRecord)
-      .filter((period): period is Record<string, unknown> => period !== null);
-    const needsDefaultQ = periods.some(
-      (period) => !hasDisplayValue(period.qLitersPerPersonMeal),
-    );
-    const needsDefaultT = periods.some(
-      (period) => !hasDisplayValue(period.operationHours),
-    );
-    fields = fields.filter((field) => {
-      if (field.key === "people") return false;
-      if (field.key === "qLitersPerPersonMeal") return needsDefaultQ;
-      if (field.key === "operationHours") return needsDefaultT;
-      return true;
-    });
-  }
-  return [...rowsFromFields(input, fields), ...legacyPeriodRows(input)];
+  const fields =
+    input.aggregation === "SOURCE_ARITHMETIC_MEAN"
+      ? legacyInputFields.filter(
+          ({ key }) =>
+            key !== "people" &&
+            (key !== "qLitersPerPersonMeal" || needsQ) &&
+            (key !== "operationHours" || needsT),
+        )
+      : legacyInputFields;
+  return rowsFromFields(input, fields).concat(periods);
 }
 
 export function reportTracksForMode(mode: string): CalculationTrack[] {
@@ -362,22 +351,19 @@ export function buildInputGroups(
 ): ReportInputGroup[] {
   const payload = asRecord(inputs);
   if (!payload) return [];
-  return completedCalculationTracks(completedTracks).flatMap((track) => {
+  const groups: ReportInputGroup[] = [];
+  for (const track of calculationTrackOrder) {
+    if (!completedTracks.includes(track)) continue;
     const key = track === "CURRENT_QG" ? "currentInputs" : "legacyInputs";
     const input = asRecord(payload[key]);
-    if (!input) return [];
+    if (!input) continue;
     const rows =
       track === "CURRENT_QG"
         ? rowsFromFields(input, currentInputFields)
         : legacyRows(input);
-    return [
-      {
-        track,
-        sourceLabel: basisForTrack(track).shortLabel,
-        rows,
-      },
-    ];
-  });
+    groups.push({ track, sourceLabel: basisForTrack(track).shortLabel, rows });
+  }
+  return groups;
 }
 
 function completedCalculationTracks(
@@ -420,12 +406,6 @@ export function buildInputCompletenessBadges(
 ): ConditionBadge[] {
   const payload = asRecord(inputs);
   const completed = completedCalculationTracks(completedTracks);
-  const required = reportTracksForMode(mode);
-  const badges: ConditionBadge[] = [];
-  const completedAllRequired = required.every((track) =>
-    completed.includes(track),
-  );
-
   if (!completed.length) {
     return [
       {
@@ -436,6 +416,10 @@ export function buildInputCompletenessBadges(
     ];
   }
 
+  const badges: ConditionBadge[] = [];
+  const completedAllRequired = reportTracksForMode(mode).every((track) =>
+    completed.includes(track),
+  );
   if (completedAllRequired) {
     badges.push({
       label: "所選算法已完成計算",
@@ -451,15 +435,18 @@ export function buildInputCompletenessBadges(
   }
 
   if (!payload) return badges;
-  const completedInputs = completed
-    .map((track) =>
-      asRecord(
-        payload[track === "CURRENT_QG" ? "currentInputs" : "legacyInputs"],
-      ),
-    )
-    .filter((input): input is Record<string, unknown> => input !== null);
-
-  const hasSpecialCondition = completedInputs.some(usesSpecialCondition);
+  let hasSpecialCondition = false,
+    equipment = false,
+    selection = false;
+  for (const track of completed) {
+    const input = asRecord(
+      payload[track === "CURRENT_QG" ? "currentInputs" : "legacyInputs"],
+    );
+    if (!input) continue;
+    hasSpecialCondition ||= usesSpecialCondition(input);
+    equipment ||= usesEquipmentData(input);
+    if (track === "LEGACY_QV") selection = hasSelectionReason(input);
+  }
   if (hasSpecialCondition && completedAllRequired) {
     badges[0] = {
       label: "已完成計算（含本案調整或實測條件）",
@@ -473,7 +460,7 @@ export function buildInputCompletenessBadges(
       detail: "本次包含本案調整值、實測資料或多餐期條件。",
     });
   }
-  if (completedInputs.some(usesEquipmentData)) {
+  if (equipment) {
     badges.push({
       label: "使用設備資料",
       tone: "info",
@@ -481,12 +468,7 @@ export function buildInputCompletenessBadges(
     });
   }
 
-  const completedLegacy = asRecord(payload.legacyInputs);
-  if (
-    completed.includes("LEGACY_QV") &&
-    completedLegacy &&
-    hasSelectionReason(completedLegacy)
-  ) {
+  if (selection) {
     badges.push({
       label: "工程選值已記錄",
       tone: "info",
@@ -506,6 +488,8 @@ export function formatNumber(
   value: string,
   maximumFractionDigits: 1 | 4 = 4,
 ): string {
+  if (typeof value === "string" && /^(?:0|[1-9]\d{0,2})$/.test(value))
+    return value;
   const numeric = Number(value);
   return Number.isFinite(numeric)
     ? numberFormats[maximumFractionDigits].format(numeric)
@@ -534,12 +518,12 @@ export function buildOutputRows(
   runs: ReportOutputRun[],
   mode: string,
 ): ReportOutputRow[] {
-  const tracks = reportTracksForMode(mode);
-  const includesCurrent = tracks.includes("CURRENT_QG");
-  const includesLegacy = tracks.includes("LEGACY_QV");
+  const includesCurrent = mode !== "LEGACY_QV";
+  const includesLegacy = mode !== "CURRENT_QG";
   const current = runs.find((run) => run.track === "CURRENT_QG");
   const legacy = runs.find((run) => run.track === "LEGACY_QV");
   const volumeToFlowOnly =
+    includesLegacy &&
     runs.length > 0 &&
     runs.every((run) => run.methodCode === "LEGACY_FLOW_BY_EFFECTIVE_VOLUME");
   const rows: ReportOutputRow[] = [];
@@ -894,23 +878,20 @@ const formulaValueDefinitions: Record<string, FormulaValueDefinition[]> = {
   ],
 };
 
-function definitionsForFormula(formulaCode: string): FormulaValueDefinition[] {
-  if (formulaCode.startsWith("LEG-PERIOD-")) {
-    return [
-      { symbol: "n", label: "該餐期用餐人數", unit: "人/餐", role: "本案條件" },
-      legacyTerms.waterPerMeal,
-      legacyTerms.hours,
-    ];
-  }
-  return formulaValueDefinitions[formulaCode] ?? [];
-}
+const periodTerms: FormulaValueDefinition[] = [
+  { symbol: "n", label: "該餐期用餐人數", unit: "人/餐", role: "本案條件" },
+  legacyTerms.waterPerMeal,
+  legacyTerms.hours,
+];
 
 export function formulaValues(
   step: SnapshotRun["steps"][number],
 ): FormulaValue[] {
-  const definitions = definitionsForFormula(step.formulaCode);
+  const definitions = step.formulaCode.startsWith("LEG-PERIOD-")
+    ? periodTerms
+    : formulaValueDefinitions[step.formulaCode];
   const values = step.substitution.match(/-?\d+(?:\.\d+)?/g) ?? [];
-  if (!definitions.length || values.length !== definitions.length) {
+  if (!definitions?.length || values.length !== definitions.length) {
     return values.map((value, index) => ({
       symbol: `v${index + 1}`,
       label: `代入值 ${index + 1}`,

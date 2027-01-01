@@ -7,13 +7,16 @@ import {
 } from "@/infrastructure/data/case-store";
 import { REPORT_NUMBER_PLACEHOLDER } from "@/domain/report/types";
 
+let caseDateFormat: Intl.DateTimeFormat;
 function caseNumberDate(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-US", {
+  caseDateFormat ??= new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Taipei",
     year: "2-digit",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(date);
+  });
+
+  const parts = caseDateFormat.formatToParts(date);
   const values = Object.fromEntries(
     parts
       .filter(({ type }) => type !== "literal")
@@ -30,16 +33,16 @@ const activeCaseLifecycles = new Set([
 ]);
 
 function caseNumberSequence(caseNo: string, date: string) {
-  const match = caseNo.match(new RegExp(`^GTC-${date}-(\\d{2})$`));
-  if (!match) return null;
-  const sequence = Number(match[1]);
+  const match = caseNo.match(/^GTC-(\d+)-(\d{2})$/);
+  if (!match || match[1] !== date) return null;
+  const sequence = Number(match[2]);
   return sequence >= 1 && sequence <= 99 ? sequence : null;
 }
 
 function firstAvailableSequence(usedSequences: Set<number>) {
-  return Array.from({ length: 99 }, (_, index) => index + 1).find(
-    (value) => !usedSequences.has(value),
-  );
+  for (let sequence = 1; sequence <= 99; sequence++) {
+    if (!usedSequences.has(sequence)) return sequence;
+  }
 }
 
 async function migrateExistingCaseNumbers() {
@@ -130,15 +133,12 @@ async function makeCaseNumber() {
   const { store: caseStore } = await resolveCaseContext();
   const date = caseNumberDate();
   const prefix = `GTC-${date}-`;
-  const usedSequences = new Set(
-    (await caseStore.list())
-      .map((record) => record.case_no.match(new RegExp(`^${prefix}(\\d{2})$`)))
-      .filter((match): match is RegExpMatchArray => match !== null)
-      .map((match) => Number(match[1])),
-  );
-  const sequence = Array.from({ length: 99 }, (_, index) => index + 1).find(
-    (value) => !usedSequences.has(value),
-  );
+  const usedSequences = new Set<number>();
+  for (const record of await caseStore.list()) {
+    const used = caseNumberSequence(record.case_no, date);
+    if (used !== null) usedSequences.add(used);
+  }
+  const sequence = firstAvailableSequence(usedSequences);
   if (sequence === undefined) {
     throw new AppProblem({
       code: "CASE_NUMBER_EXHAUSTED",
@@ -218,6 +218,14 @@ export function filterCases<
   >,
 >(items: T[], { search, mode, status }: CaseFilters) {
   const term = search.toLocaleLowerCase("zh-Hant");
+  const numeric = /^\d+$/.test(term);
+  const matches = (value: string) => {
+    if (numeric) return value.includes(term);
+    const text = /^[ -~\u3400-\u9fff]*$/.test(value)
+      ? value.toLowerCase()
+      : value.toLocaleLowerCase("zh-Hant");
+    return text.includes(term);
+  };
   return items.filter(
     (item) =>
       (!mode || item.mode === mode) &&
@@ -225,9 +233,9 @@ export function filterCases<
         item.lifecycle_status === status ||
         item.calculation_status === status) &&
       (!term ||
-        [item.customer, item.case_no, item.title].some((value) =>
-          value.toLocaleLowerCase("zh-Hant").includes(term),
-        )),
+        matches(item.customer) ||
+        matches(item.case_no) ||
+        matches(item.title)),
   );
 }
 
@@ -291,9 +299,8 @@ export function presentCase(record: CaseRecord) {
         },
       ]
     : [];
-  return {
-    ...structuredClone(record),
+  return Object.assign(structuredClone(record), {
     caseId: record.case_group_id,
     reports,
-  };
+  });
 }

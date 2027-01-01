@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { legacySafetyFactors } from "@/domain/rules/seed-data";
 import { calculationBasisDisplay } from "@/domain/rules/source-display";
 import {
   ceilTenth,
@@ -75,29 +76,35 @@ export interface LegacyResult {
   metadata: Record<string, unknown>;
 }
 
+const allSafetyFactors = Object.values(legacySafetyFactors).flat();
 function validateSafetyFactor(
   value: Decimal.Value,
   safetyClass?: "A" | "B" | "C",
 ) {
   const factor = decimal(value, "safetyFactor");
-  const allowed =
-    safetyClass === "A"
-      ? ["1.5"]
-      : safetyClass === "B"
-        ? ["1.3", "1.4"]
-        : safetyClass === "C"
-          ? ["1.2", "1.3"]
-          : ["1.2", "1.3", "1.4", "1.5"];
-  if (!allowed.some((candidate) => factor.eq(candidate)))
+  const allowed: readonly string[] =
+    safetyClass && Object.hasOwn(legacySafetyFactors, safetyClass)
+      ? legacySafetyFactors[safetyClass]
+      : allSafetyFactors;
+  if (!allowed.includes(factor.toString()))
     throw new DomainInputError("安全係數不在來源允許值內。", ["safetyFactor"]);
   return factor;
 }
+
+const historicalWarning = {
+  code: "HISTORICAL_METHOD",
+  severity: "INFO",
+  track: "LEGACY_QV",
+  message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
+} as const;
 
 function buildForwardResult(
   qHour: Decimal,
   steps: CalculationStep[],
   metadata: Record<string, unknown>,
 ): LegacyResult {
+  metadata.ruleSet = "RULE-LEGACY-QV@legacy.1";
+  const qLph = steps[steps.length - 1].result;
   const volume = qHour.div(6);
   step(
     steps,
@@ -112,10 +119,7 @@ function buildForwardResult(
     track: "LEGACY_QV",
     methodCode: "LEGACY_BY_DINERS",
     semantics: `${calculationBasisDisplay.LEGACY_QV.shortLabel}計算結果：有效容積 Veff`,
-    raw: {
-      qLph: decimalString(qHour),
-      effectiveVolumeL: decimalString(volume),
-    },
+    raw: { qLph, effectiveVolumeL: steps[steps.length - 1].result },
     sourceDisplay: {
       qLph: decimalString(sourceDisplayTenth(qHour)),
       effectiveVolumeL: decimalString(sourceDisplayTenth(volume)),
@@ -125,26 +129,24 @@ function buildForwardResult(
       effectiveVolumeL: decimalString(ceilTenth(volume)),
     },
     steps,
-    warnings: [
-      {
-        code: "HISTORICAL_METHOD",
-        severity: "INFO",
-        track: "LEGACY_QV",
-        message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
-      },
-    ],
-    metadata: { ...metadata, ruleSet: "RULE-LEGACY-QV@legacy.1" },
+    warnings: [{ ...historicalWarning }],
+    metadata,
   };
 }
 
 export function calculateLegacyByDiners(
   input: LegacyByDinersInput,
 ): LegacyResult {
+  return calculatePeriods(input, []);
+}
+
+function calculatePeriods(
+  input: LegacyByDinersInput,
+  steps: CalculationStep[],
+): LegacyResult {
   const k = validateSafetyFactor(input.safetyFactor, input.safetyClass);
   const defaultQ = decimal(input.qLitersPerPersonMeal, "qLitersPerPersonMeal");
   const defaultT = decimal(input.operationHours, "operationHours");
-  const steps: CalculationStep[] = [];
-
   if (input.aggregation === "SOURCE_ARITHMETIC_MEAN") {
     if (!input.periods || input.periods.length < 2)
       throw new DomainInputError("餐期平均至少需要兩個餐期。", ["periods"]);
@@ -242,22 +244,18 @@ export function calculateLegacyByArea(input: LegacyByAreaInput): LegacyResult {
     "person",
     "SRC-LEGACY-FULL",
   );
-  const result = calculateLegacyByDiners({
-    ...input,
-    people,
-    aggregation: "SINGLE_PERIOD",
-  });
+  const result = calculatePeriods(
+    {
+      ...input,
+      people,
+      aggregation: "SINGLE_PERIOD",
+    },
+    steps,
+  );
   result.methodCode = "LEGACY_BY_AREA";
-  result.steps = [
-    ...steps,
-    ...result.steps.map((item, index) => ({ ...item, sequence: index + 2 })),
-  ];
-  result.metadata = {
-    ...result.metadata,
-    areaM2: area.toString(),
-    dinerDensity: density.toString(),
-    turnover: turnover.toString(),
-  };
+  result.metadata.areaM2 = area.toString();
+  result.metadata.dinerDensity = density.toString();
+  result.metadata.turnover = turnover.toString();
   return result;
 }
 
@@ -307,14 +305,7 @@ export function reverseLegacyByEffectiveVolume(
       areaEquivalentMaxM2: decimalString(areaMax),
     },
     steps,
-    warnings: [
-      {
-        code: "HISTORICAL_METHOD",
-        severity: "INFO",
-        track: "LEGACY_QV",
-        message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
-      },
-    ],
+    warnings: [{ ...historicalWarning }],
     metadata: {
       ruleSet: "RULE-LEGACY-QV@legacy.1",
       safetyFactor: k.toString(),
@@ -370,10 +361,7 @@ export function calculateLegacyFlowByEffectiveVolume(
     steps,
     warnings: [
       {
-        code: "HISTORICAL_METHOD",
-        severity: "INFO",
-        track: "LEGACY_QV",
-        message: `本結果依${calculationBasisDisplay.LEGACY_QV.shortLabel}計算。`,
+        ...historicalWarning,
         details: { evidenceSource: input.evidenceSource },
       },
     ],

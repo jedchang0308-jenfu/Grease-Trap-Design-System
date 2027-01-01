@@ -31,6 +31,13 @@ function showDialog(dialog: HTMLDialogElement | null) {
   dialog?.showModal();
 }
 
+const icon = (
+  <span className="field-help-icon" aria-hidden="true">
+    ?
+  </span>
+);
+const caption = <span>說明</span>;
+
 export function FieldHelpButton({
   title,
   ariaLabel = `${title}說明`,
@@ -59,10 +66,8 @@ export function FieldHelpButton({
         title={label}
         onClick={() => setOpen(true)}
       >
-        <span className="field-help-icon" aria-hidden="true">
-          ?
-        </span>
-        {showText ? <span>說明</span> : null}
+        {icon}
+        {showText ? caption : null}
       </button>
       {open && (
         <dialog

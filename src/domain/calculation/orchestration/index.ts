@@ -101,144 +101,104 @@ export interface OrchestrationResult {
   warnings: Warning[];
 }
 
-function requiredTracks(mode: CalculationMode): Track[] {
-  return calculationTracksForMode(mode);
-}
-
 export function deriveCaseStatus(
   mode: CalculationMode,
   statuses: TrackStatus[],
 ): CalculationStatus {
-  const calculated = statuses.filter(
-    (status) => status === "CALCULATED",
-  ).length;
+  let calculated = 0;
+  for (const status of statuses) if (status === "CALCULATED") calculated++;
+  return statusForCount(mode, calculated);
+}
+
+function statusForCount(
+  mode: CalculationMode,
+  calculated: number,
+): CalculationStatus {
   if (calculated === 0) return "BLOCKED";
   if (mode === "DUAL_COMPARISON" && calculated === 1)
     return "COMPLETE_WITH_REMINDER";
   return "COMPLETE";
 }
 
-function missingAssessment(track: Track): TrackExecution {
-  return {
-    assessment: {
-      track,
-      status: "INSUFFICIENT_DATA",
-      requiredFields: [
-        track === "CURRENT_QG" ? "currentInputs" : "legacyInputs",
-      ],
-      missingFields: [
-        track === "CURRENT_QG" ? "currentInputs" : "legacyInputs",
-      ],
-      errors: [],
-      ruleSetVersion: track === "CURRENT_QG" ? "2020.1" : "legacy.1",
-      releaseRelevance: `${calculationBasisDisplay[track].shortLabel}尚未完成計算；另一種算法依據有效時，仍可產生報告草稿。`,
-    },
-  };
+function calculateCurrent(input: CurrentCalculationInput) {
+  return input.kind === "DINERS"
+    ? calculateCurrentByDiners(input)
+    : input.kind === "AREA"
+      ? calculateCurrentByArea(input)
+      : reverseCurrentByCapacity(input);
 }
 
-function executeCurrent(input?: CurrentCalculationInput): TrackExecution {
-  if (!input) return missingAssessment("CURRENT_QG");
-  try {
-    const result =
-      input.kind === "DINERS"
-        ? calculateCurrentByDiners(input)
-        : input.kind === "AREA"
-          ? calculateCurrentByArea(input)
-          : reverseCurrentByCapacity(input);
-    return {
-      assessment: {
-        track: "CURRENT_QG",
-        status: "CALCULATED",
-        requiredFields: [],
-        missingFields: [],
-        errors: [],
-        ruleSetVersion: "2020.1",
-        releaseRelevance: `${calculationBasisDisplay.CURRENT_QG.shortLabel}已完成。`,
-      },
-      result,
-    };
-  } catch (error) {
-    if (error instanceof DomainInputError) {
-      return {
-        assessment: {
-          track: "CURRENT_QG",
-          status: "INVALID",
-          requiredFields: [],
-          missingFields: [],
-          errors: [error.message],
-          ruleSetVersion: "2020.1",
-          releaseRelevance: `${calculationBasisDisplay.CURRENT_QG.shortLabel}輸入不成立。`,
-        },
-      };
-    }
-    return {
-      assessment: {
-        track: "CURRENT_QG",
-        status: "ERROR",
-        requiredFields: [],
-        missingFields: [],
-        errors: [
-          `${calculationBasisDisplay.CURRENT_QG.shortLabel}計算未完成。`,
-        ],
-        ruleSetVersion: "2020.1",
-        releaseRelevance: `${calculationBasisDisplay.CURRENT_QG.shortLabel}執行錯誤。`,
-      },
-    };
+function calculateLegacy(input: LegacyCalculationInput) {
+  switch (input.kind) {
+    case "DINERS":
+      return calculateLegacyByDiners(input);
+    case "AREA":
+      return calculateLegacyByArea(input);
+    case "MEASURED":
+      return calculateLegacyMeasured(input);
+    case "REVERSE":
+      return reverseLegacyByEffectiveVolume(input);
+    default:
+      return calculateLegacyFlowByEffectiveVolume(input);
   }
 }
 
-function executeLegacy(input?: LegacyCalculationInput): TrackExecution {
-  if (!input) return missingAssessment("LEGACY_QV");
-  try {
-    const result =
-      input.kind === "DINERS"
-        ? calculateLegacyByDiners(input)
-        : input.kind === "AREA"
-          ? calculateLegacyByArea(input)
-          : input.kind === "MEASURED"
-            ? calculateLegacyMeasured(input)
-            : input.kind === "REVERSE"
-              ? reverseLegacyByEffectiveVolume(input)
-              : calculateLegacyFlowByEffectiveVolume(input);
+function assess(
+  track: Track,
+  input: OrchestrationInput,
+  results: OrchestrationResult["results"],
+): TrackAssessment {
+  const current = track === "CURRENT_QG";
+  const key = current ? "currentInputs" : "legacyInputs";
+  const ruleSetVersion = current ? "2020.1" : "legacy.1";
+  const label = calculationBasisDisplay[track].shortLabel;
+  if (!input[key])
     return {
-      assessment: {
-        track: "LEGACY_QV",
-        status: "CALCULATED",
-        requiredFields: [],
-        missingFields: [],
-        errors: [],
-        ruleSetVersion: "legacy.1",
-        releaseRelevance: `${calculationBasisDisplay.LEGACY_QV.shortLabel}已完成。`,
-      },
-      result,
+      track,
+      status: "INSUFFICIENT_DATA",
+      requiredFields: [key],
+      missingFields: [key],
+      errors: [],
+      ruleSetVersion,
+      releaseRelevance: `${label}尚未完成計算；另一種算法依據有效時，仍可產生報告草稿。`,
+    };
+  try {
+    results[track] = current
+      ? calculateCurrent(input.currentInputs!)
+      : calculateLegacy(input.legacyInputs!);
+    return {
+      track,
+      status: "CALCULATED",
+      requiredFields: [],
+      missingFields: [],
+      errors: [],
+      ruleSetVersion,
+      releaseRelevance: `${label}已完成。`,
     };
   } catch (error) {
     if (error instanceof DomainInputError) {
-      const insufficient = error.fields.some((field) =>
-        field.includes("selectionReason"),
-      );
+      const insufficient =
+        !current &&
+        error.fields.some((field) => field.includes("selectionReason"));
       return {
-        assessment: {
-          track: "LEGACY_QV",
-          status: insufficient ? "INSUFFICIENT_DATA" : "INVALID",
-          requiredFields: error.fields,
-          missingFields: insufficient ? error.fields : [],
-          errors: [error.message],
-          ruleSetVersion: "legacy.1",
-          releaseRelevance: `${calculationBasisDisplay.LEGACY_QV.shortLabel}資料不足或輸入不成立。`,
-        },
+        track,
+        status: insufficient ? "INSUFFICIENT_DATA" : "INVALID",
+        requiredFields: current ? [] : error.fields,
+        missingFields: insufficient ? error.fields : [],
+        errors: [error.message],
+        ruleSetVersion,
+        releaseRelevance:
+          label + (current ? "輸入不成立。" : "資料不足或輸入不成立。"),
       };
     }
     return {
-      assessment: {
-        track: "LEGACY_QV",
-        status: "ERROR",
-        requiredFields: [],
-        missingFields: [],
-        errors: [`${calculationBasisDisplay.LEGACY_QV.shortLabel}計算未完成。`],
-        ruleSetVersion: "legacy.1",
-        releaseRelevance: `${calculationBasisDisplay.LEGACY_QV.shortLabel}執行錯誤。`,
-      },
+      track,
+      status: "ERROR",
+      requiredFields: [],
+      missingFields: [],
+      errors: [`${label}計算未完成。`],
+      ruleSetVersion,
+      releaseRelevance: `${label}執行錯誤。`,
     };
   }
 }
@@ -246,33 +206,27 @@ function executeLegacy(input?: LegacyCalculationInput): TrackExecution {
 export function orchestrateCalculation(
   input: OrchestrationInput,
 ): OrchestrationResult {
-  const tracks = requiredTracks(input.mode);
-  const executions = tracks.map((track) =>
-    track === "CURRENT_QG"
-      ? executeCurrent(input.currentInputs)
-      : executeLegacy(input.legacyInputs),
-  );
-  const status = deriveCaseStatus(
-    input.mode,
-    executions.map((execution) => execution.assessment.status),
-  );
+  const trackAssessments: TrackAssessment[] = [];
+  const warnings: Warning[] = [];
   const results: Partial<Record<Track, CurrentResult | LegacyResult>> = {};
-  for (const execution of executions) {
-    if (execution.result)
-      results[execution.assessment.track] = execution.result;
+  const methodCodes: string[] = [];
+  for (const track of calculationTracksForMode(input.mode)) {
+    trackAssessments.push(assess(track, input, results));
+    const result = results[track];
+    if (result) {
+      methodCodes.push(result.methodCode);
+      warnings.push(...result.warnings);
+    }
   }
+  const status = statusForCount(input.mode, methodCodes.length);
   return {
     taskCode: input.taskCode,
     mode: input.mode,
-    methodCodes: executions.flatMap((execution) =>
-      execution.result ? [execution.result.methodCode] : [],
-    ),
+    methodCodes,
     status,
     releaseEligible: status !== "BLOCKED",
-    trackAssessments: executions.map((execution) => execution.assessment),
+    trackAssessments,
     results,
-    warnings: executions.flatMap(
-      (execution) => execution.result?.warnings ?? [],
-    ),
+    warnings,
   };
 }
