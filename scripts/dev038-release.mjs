@@ -735,6 +735,25 @@ export function dev039Planner(commit, digest) {
   return noticeRelease(commit, digest, base, base.image, true, 8);
 }
 
+export function dev039EfficiencyPlanner(commit, digest) {
+  assert.equal(
+    commit,
+    "d725a795ce52eabb94226369c0886f76026cc2b3",
+    "release source",
+  );
+  assert.equal(
+    digest,
+    "sha256:20797eddaf28a2b2077b7a793901f7293cd1e191f11354de2f19d2061fc1f41c",
+    "release image",
+  );
+  const base = {
+    candidate: site + "-app-d83acf4f916c",
+    image:
+      repo + "f3dd63eb5bf5c5caf605f1ae9d905434abddd4cb3e29ed0d62135720c5b5b612",
+  };
+  return noticeRelease(commit, digest, base, base.image, false, 8);
+}
+
 function noticeRelease(
   commit,
   digest,
