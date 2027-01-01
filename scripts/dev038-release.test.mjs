@@ -15,6 +15,7 @@ import {
   scheduleReleasePlanner,
   recoveryReleasePlanner,
   dev039Planner,
+  dev039EfficiencyPlanner,
   readInventory,
   serviceName,
   jobName,
@@ -722,7 +723,10 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   );
   await recovery("verify", candidate, checked, applicationGet);
   const st = structuredClone(candidate);
-  const nextRelease = dev039Planner("b".repeat(40), "sha256:" + "d".repeat(64));
+  const nextRelease = dev039Planner(
+    "d83acf4f916c0114da285670d656506bd8ffa064",
+    "sha256:f3dd63eb5bf5c5caf605f1ae9d905434abddd4cb3e29ed0d62135720c5b5b612",
+  );
   const original = await nextRelease("verify-original", st);
   const dockerfile = readFileSync(
     new URL("../Dockerfile", import.meta.url),
@@ -748,6 +752,45 @@ test("UI release binds current runtime and keeps the inspect-only job", async ()
   apply(st, await nextRelease("stage", st, after008));
   apply(st, await nextRelease("promote", st, after008, applicationGet));
   await nextRelease("verify", st, after008, applicationGet);
+  const current039 = structuredClone(st);
+  const source = "d725a795ce52eabb94226369c0886f76026cc2b3";
+  const digest =
+    "sha256:20797eddaf28a2b2077b7a793901f7293cd1e191f11354de2f19d2061fc1f41c";
+  const efficiency = dev039EfficiencyPlanner(source, digest);
+  assert.throws(
+    () => dev039EfficiencyPlanner("a".repeat(40), digest),
+    /release source/,
+  );
+  assert.throws(
+    () => dev039EfficiencyPlanner(source, "sha256:" + "a".repeat(64)),
+    /release image/,
+  );
+  await assert.rejects(efficiency("verify-original", candidate), /job binding/);
+  const saved = await efficiency("verify-original", current039);
+  apply(current039, await efficiency("prepare-hold", current039));
+  await assert.rejects(efficiency("bind", current039), /drain incomplete/);
+  apply(current039, await efficiency("drain", current039, [], maintenanceGet));
+  Object.assign(current039.job, (await efficiency("bind", current039)).body);
+  const pending = await inspect(current039, 7, efficiency, 8);
+  await assert.rejects(
+    efficiency("stage", current039, pending),
+    /migration drift/,
+  );
+  await assert.rejects(
+    efficiency("migrate", current039, pending),
+    /program only/,
+  );
+  const proof = await inspect(current039, 8, efficiency, 8);
+  apply(current039, await efficiency("stage", current039, proof));
+  apply(
+    current039,
+    await efficiency("promote", current039, proof, applicationGet),
+  );
+  const live = await efficiency("verify", current039, proof, applicationGet);
+  assert.equal(live.serving, "grease-trap-prod-app-d725a795ce52");
+  apply(current039, await efficiency("drain", current039));
+  apply(current039, await efficiency("restore", current039));
+  assert.deepEqual(await efficiency("verify-original", current039), saved);
   apply(st, await nextRelease("drain", st));
   apply(st, await nextRelease("restore", st));
   assert.deepEqual(await nextRelease("verify-original", st), original);
